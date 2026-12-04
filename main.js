@@ -2,7 +2,7 @@
 // فذلكة — متصفح مصري بالذكاء الاصطناعي (نسخة تجريبية)
 // العمليات الأساسية: إنشاء النافذة، طلبات المساعد الذكي، وفتح اللينكات.
 
-const { app, BrowserWindow, ipcMain, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, session, safeStorage, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { createUpdater } = require('./updater');
@@ -105,100 +105,16 @@ app.on('certificate-error', (event, _wc, _url, _error, _cert, callback) => {
 });
 
 // ---------- المساعد الذكي ----------
-// الطلب بيتم من هنا (مش من صفحة الواجهة) عشان مفيش مشاكل CORS
-// والمفتاح يفضل جوه التطبيق. أي خدمة متوافقة مع OpenAI بتشتغل:
-// Ollama / LM Studio / Groq / OpenRouter / OpenAI ...
-// مسارات مسموحة بس (Pollinations بيستخدم /openai، والباقي /chat/completions)
-const AI_PATHS = new Set(['/chat/completions', '/openai']);
-
-// نداء واحد لخدمة متوافقة مع OpenAI. بيرجّع { ok, text } أو { ok:false, code, error }
-async function callOpenAI(cfg, messages, temperature) {
-  const { baseUrl, apiKey, model } = cfg || {};
-  if (!baseUrl) return { ok: false, code: 'no-base-url' };
-  if (!model) return { ok: false, code: 'no-model' };
-  if (!Array.isArray(messages) || messages.length === 0) {
-    return { ok: false, code: 'no-messages' };
-  }
-
-  // عنوان الخدمة لازم يكون http/https بس (منع بروتوكولات زي file:)
-  let endpoint;
-  try {
-    endpoint = new URL(String(baseUrl));
-    if (endpoint.protocol !== 'https:' && endpoint.protocol !== 'http:') {
-      return { ok: false, code: 'bad-base-url' };
-    }
-  } catch (err) {
-    return { ok: false, code: 'bad-base-url' };
-  }
-
-  // حد أقصى لحجم الطلب (200KB) عشان مفيش صفحة تبعت بيانات ضخمة بالغلط
-  let messagesJson;
-  try {
-    messagesJson = JSON.stringify(messages);
-  } catch (err) {
-    return { ok: false, code: 'no-messages' };
-  }
-  if (messagesJson.length > 200000) return { ok: false, code: 'too-large' };
-
-  const path = AI_PATHS.has(cfg.path) ? cfg.path : '/chat/completions';
-  const url = endpoint.href.replace(/\/+$/, '') + path;
-  const headers = { 'Content-Type': 'application/json' };
-  if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
-  const timeoutMs = Math.min(Math.max(Number(cfg.timeoutMs) || 120000, 5000), 120000);
-
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature: typeof temperature === 'number' ? temperature : 0.4,
-        stream: false
-      }),
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-    const raw = await res.text();
-    if (!res.ok) {
-      return { ok: false, code: 'http-' + res.status, error: raw.slice(0, 600) };
-    }
-    let data;
-    try {
-      data = JSON.parse(raw);
-    } catch {
-      return { ok: false, code: 'bad-json', error: raw.slice(0, 300) };
-    }
-    const text = (data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
-    if (!String(text).trim()) return { ok: false, code: 'empty', error: raw.slice(0, 300) };
-    return { ok: true, text: String(text) };
-  } catch (err) {
-    const timedOut = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
-    return { ok: false, code: timedOut ? 'timeout' : 'network', error: String((err && err.message) || err) };
-  }
-}
-
-// نداء محرك واحد (نفس السلوك القديم)
-ipcMain.handle('fazlaka:ai-chat', async (_event, payload) => {
-  const p = payload || {};
-  return callOpenAI(p, p.messages, p.temperature);
+// كل منطق المحركات والموافقات والمفاتيح في ai.js (راجع الشرح اللي فوقه).
+const { createAi } = require('./ai');
+const aiService = createAi({
+  app,
+  safeStorage,
+  dialog,
+  ipcMain,
+  getWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null)
 });
-
-// سلسلة محركات: بيجرب بالترتيب، وأول محرك يرد بنجاح هو اللي يتعرض.
-// أي فشل (مش شغال، حد استخدام، مفتاح مرفوض، رد فاضي، مهلة) بيوديه للمحرك اللي بعده.
-ipcMain.handle('fazlaka:ai-chain', async (_event, payload) => {
-  const p = payload || {};
-  const engines = Array.isArray(p.engines) ? p.engines.slice(0, 6) : [];
-  if (engines.length === 0) return { ok: false, code: 'no-engines', attempts: [] };
-  const attempts = [];
-  for (const eng of engines) {
-    const id = String((eng && eng.id) || '').slice(0, 24);
-    const res = await callOpenAI(eng, p.messages, p.temperature);
-    if (res.ok) return { ok: true, text: res.text, engine: id, attempts };
-    attempts.push({ id, code: res.code });
-    if (res.code === 'no-messages' || res.code === 'too-large') break;
-  }
-  return { ok: false, code: 'all-failed', attempts };
-});
+aiService.register();
 
 // ---------- حجب الإعلانات والتتبع ----------
 // قائمة دومينات مبدئية (مش محرك EasyList كامل). سهلة التوسيع: زوّد دومين هنا.
