@@ -1,0 +1,50 @@
+{
+  "name": "fazlaka-browser",
+  "productName": "فذلكة",
+  "version": "0.2.0",
+  "description": "فذلكة — متصفح مصري مبني على محرك كروم مع مساعد ذكاء اصطناعي (نسخة تجريبية)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "license": "MIT",
+  "author": "Kasem Shehata",
+  "build": {
+    "appId": "com.pixelnile.fazlaka",
+    "productName": "Fazlaka",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "updater.js",
+      "src/**/*",
+      "update-config.json",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "src/logo.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Fazlaka-Setup-${version}.exe",
+      "shortcutName": "فذلكة"
+    }
+  }
+}
