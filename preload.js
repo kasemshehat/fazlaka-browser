@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 // الجسر الآمن بين الواجهة والجزء اللي بيشتغل في النظام
 contextBridge.exposeInMainWorld('fazlaka', {
   aiChat: (payload) => ipcRenderer.invoke('fazlaka:ai-chat', payload),
+  aiChain: (payload) => ipcRenderer.invoke('fazlaka:ai-chain', payload),
   openExternal: (url) => ipcRenderer.invoke('fazlaka:open-external', url),
   adblock: (payload) => ipcRenderer.invoke('fazlaka:adblock', payload),
   prayerTimes: (payload) => ipcRenderer.invoke('fazlaka:prayer-times', payload),

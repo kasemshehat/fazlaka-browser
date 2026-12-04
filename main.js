@@ -108,8 +108,12 @@ app.on('certificate-error', (event, _wc, _url, _error, _cert, callback) => {
 // الطلب بيتم من هنا (مش من صفحة الواجهة) عشان مفيش مشاكل CORS
 // والمفتاح يفضل جوه التطبيق. أي خدمة متوافقة مع OpenAI بتشتغل:
 // Ollama / LM Studio / Groq / OpenRouter / OpenAI ...
-ipcMain.handle('fazlaka:ai-chat', async (_event, payload) => {
-  const { baseUrl, apiKey, model, messages, temperature } = payload || {};
+// مسارات مسموحة بس (Pollinations بيستخدم /openai، والباقي /chat/completions)
+const AI_PATHS = new Set(['/chat/completions', '/openai']);
+
+// نداء واحد لخدمة متوافقة مع OpenAI. بيرجّع { ok, text } أو { ok:false, code, error }
+async function callOpenAI(cfg, messages, temperature) {
+  const { baseUrl, apiKey, model } = cfg || {};
   if (!baseUrl) return { ok: false, code: 'no-base-url' };
   if (!model) return { ok: false, code: 'no-model' };
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -136,9 +140,11 @@ ipcMain.handle('fazlaka:ai-chat', async (_event, payload) => {
   }
   if (messagesJson.length > 200000) return { ok: false, code: 'too-large' };
 
-  const url = endpoint.href.replace(/\/+$/, '') + '/chat/completions';
+  const path = AI_PATHS.has(cfg.path) ? cfg.path : '/chat/completions';
+  const url = endpoint.href.replace(/\/+$/, '') + path;
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
+  const timeoutMs = Math.min(Math.max(Number(cfg.timeoutMs) || 120000, 5000), 120000);
 
   try {
     const res = await fetch(url, {
@@ -150,7 +156,7 @@ ipcMain.handle('fazlaka:ai-chat', async (_event, payload) => {
         temperature: typeof temperature === 'number' ? temperature : 0.4,
         stream: false
       }),
-      signal: AbortSignal.timeout(120000)
+      signal: AbortSignal.timeout(timeoutMs)
     });
     const raw = await res.text();
     if (!res.ok) {
@@ -163,11 +169,35 @@ ipcMain.handle('fazlaka:ai-chat', async (_event, payload) => {
       return { ok: false, code: 'bad-json', error: raw.slice(0, 300) };
     }
     const text = (data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
-    if (!text.trim()) return { ok: false, code: 'empty', error: raw.slice(0, 300) };
-    return { ok: true, text };
+    if (!String(text).trim()) return { ok: false, code: 'empty', error: raw.slice(0, 300) };
+    return { ok: true, text: String(text) };
   } catch (err) {
-    return { ok: false, code: 'network', error: String((err && err.message) || err) };
+    const timedOut = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    return { ok: false, code: timedOut ? 'timeout' : 'network', error: String((err && err.message) || err) };
   }
+}
+
+// نداء محرك واحد (نفس السلوك القديم)
+ipcMain.handle('fazlaka:ai-chat', async (_event, payload) => {
+  const p = payload || {};
+  return callOpenAI(p, p.messages, p.temperature);
+});
+
+// سلسلة محركات: بيجرب بالترتيب، وأول محرك يرد بنجاح هو اللي يتعرض.
+// أي فشل (مش شغال، حد استخدام، مفتاح مرفوض، رد فاضي، مهلة) بيوديه للمحرك اللي بعده.
+ipcMain.handle('fazlaka:ai-chain', async (_event, payload) => {
+  const p = payload || {};
+  const engines = Array.isArray(p.engines) ? p.engines.slice(0, 6) : [];
+  if (engines.length === 0) return { ok: false, code: 'no-engines', attempts: [] };
+  const attempts = [];
+  for (const eng of engines) {
+    const id = String((eng && eng.id) || '').slice(0, 24);
+    const res = await callOpenAI(eng, p.messages, p.temperature);
+    if (res.ok) return { ok: true, text: res.text, engine: id, attempts };
+    attempts.push({ id, code: res.code });
+    if (res.code === 'no-messages' || res.code === 'too-large') break;
+  }
+  return { ok: false, code: 'all-failed', attempts };
 });
 
 // ---------- حجب الإعلانات والتتبع ----------
