@@ -850,3 +850,10 @@ body[data-view="newtab"] #newtab { display: block; }
 .eng-box[open] summary { margin-bottom: 8px; color: var(--text); }
 .eng-box label + label { margin-top: 8px; }
 .msg .via { margin-top: 6px; font-size: 10.5px; color: #6f8398; }
+
+.check-row { flex-direction: row !important; align-items: flex-start; gap: 8px !important; line-height: 1.6; }
+.check-row input[type="checkbox"] { width: 15px; height: 15px; flex: none; margin-top: 3px; }
+.route { flex: none; margin: 0 12px 6px; padding: 6px 10px; border-radius: 8px; font-size: 11px; line-height: 1.6; border: 1px solid rgba(255, 255, 255, 0.08); color: var(--muted); }
+.route.local { border-color: rgba(80, 200, 140, 0.35); color: #9be0bd; }
+.route.cloud { border-color: rgba(227, 178, 90, 0.45); color: #f2dcaa; }
+.route.warn { border-color: rgba(227, 120, 90, 0.45); color: #f0b8a6; }

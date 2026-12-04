@@ -81,7 +81,7 @@
             <h1>فذلكة</h1>
             <p class="tagline tagline-main">يفهمها وهي طايرة</p>
             <p class="tagline">اسأل بالمصري، وخد الخلاصة</p>
-            <span class="ver-badge" dir="ltr" id="ver-badge">v0.2.1</span>
+            <span class="ver-badge" dir="ltr" id="ver-badge">v0.2.2</span>
             <button id="update-check" class="update-link" type="button">تحقق من التحديثات</button>
 
             <form id="nt-search" class="nt-search">
@@ -146,7 +146,7 @@
         <div id="ai-settings" class="ai-settings hidden">
           <label>الوضع
             <select id="set-mode">
-              <option value="auto">تلقائي: بالترتيب، وأول محرك يشتغل يرد</option>
+              <option value="auto">تلقائي: المحلي الأول، وأي خدمة أونلاين بتسألك قبلها</option>
               <option value="ollama">Ollama بس</option>
               <option value="pollinations">Pollinations بس</option>
               <option value="cloudflare">Cloudflare بس</option>
@@ -157,7 +157,7 @@
             </select>
           </label>
           <div class="eng-order">
-            <span class="eng-title">ترتيب المحركات (في الوضع التلقائي)</span>
+            <span class="eng-title">ترتيب المحركات (في الوضع التلقائي). علّم بس على اللي عايز تستخدمه، والأونلاين مقفول من الأول.</span>
             <ul id="set-order" class="eng-list"></ul>
           </div>
           <details class="eng-box">
@@ -223,11 +223,17 @@
               <input id="set-key" type="password" dir="ltr" autocomplete="off" placeholder="اختياري" />
             </label>
           </details>
+          <label class="check-row">
+            <input id="set-fallback" type="checkbox" />
+            <span>اسمح بالتحويل التلقائي من خدمة أونلاين لخدمة أونلاين تانية لو الأولى وقفت (مقفول افتراضياً، وكل خدمة ليها موافقتها)</span>
+          </label>
           <div class="settings-row">
             <button id="set-save" class="primary" type="button">حفظ</button>
             <button id="set-test" class="ghost" type="button">اختبر الاتصال</button>
+            <button id="set-clear-keys" class="ghost" type="button">امسح المفاتيح والموافقات</button>
           </div>
-          <p class="hint">الإعدادات والمفاتيح بتتحفظ على جهازك بس، مش بتتبعت لأي حد غير الخدمة اللي بتختارها.</p>
+          <p class="hint" id="set-key-note"></p>
+          <p class="hint">المفتاح مبيتبعتش غير للخدمة اللي بتاعته. وأي محتوى بيتبعت لخدمة أونلاين بيحتاج موافقتك في نافذة بتقولك مين هيستلم وإيه اللي هيتبعت.</p>
         </div>
 
         <div id="ai-log" class="ai-log"></div>
@@ -237,6 +243,8 @@
           <button class="chip" id="ai-translate" type="button">ترجمها للعربي</button>
           <button class="chip" id="ai-points" type="button">أهم النقط</button>
         </div>
+
+        <div id="ai-route" class="route" role="status"></div>
 
         <form id="ai-form" class="ai-form">
           <textarea id="ai-input" rows="1" placeholder="اسأل عن الصفحة أو أي حاجة…"></textarea>
