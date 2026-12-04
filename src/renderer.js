@@ -1,0 +1,899 @@
+'use strict';
+// فذلكة — منطق الواجهة: التبويبات، شريط العنوان، الصفحة الرئيسية، ولوحة المساعد.
+
+const $ = (s) => document.querySelector(s);
+const api = window.fazlaka || {};
+
+const stageEl = $('#stage');
+const pagesEl = $('#pages');
+const tabsEl = $('#tabs');
+const omniEl = $('#omni');
+const loadbar = $('#loadbar');
+const toastEl = $('#toast');
+const aiLogEl = $('#ai-log');
+const aiInputEl = $('#ai-input');
+
+/* ================= الإعدادات ================= */
+
+const PRESETS = {
+  ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b', apiKey: '' },
+  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile', apiKey: '' },
+  custom: { baseUrl: '', model: '', apiKey: '' }
+};
+const STORE_KEY = 'fazlaka.settings.v1';
+
+function loadSettings() {
+  const fallback = { preset: 'ollama', baseUrl: PRESETS.ollama.baseUrl, model: PRESETS.ollama.model, apiKey: '' };
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return fallback;
+    const s = JSON.parse(raw) || {};
+    return {
+      preset: PRESETS[s.preset] ? s.preset : 'ollama',
+      baseUrl: typeof s.baseUrl === 'string' ? s.baseUrl : fallback.baseUrl,
+      model: typeof s.model === 'string' ? s.model : fallback.model,
+      apiKey: typeof s.apiKey === 'string' ? s.apiKey : ''
+    };
+  } catch (err) {
+    return fallback;
+  }
+}
+
+function saveSettings() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(settings)); } catch (err) { /* ignore */ }
+}
+
+let settings = loadSettings();
+
+/* ================= إشعار ================= */
+
+let toastTimer = null;
+function toast(text) {
+  toastEl.textContent = text;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3200);
+}
+
+/* ================= التبويبات ================= */
+
+const tabs = [];
+let activeTab = null;
+let tabSeq = 0;
+
+function newTab(url) {
+  const tab = { id: ++tabSeq, url: 'newtab', title: 'تبويب جديد', webview: null };
+  const wv = document.createElement('webview');
+  wv.className = 'page';
+  wv.setAttribute('allowpopups', '');
+  wv.setAttribute('partition', 'persist:fazlaka');
+  pagesEl.appendChild(wv);
+  tab.webview = wv;
+  bindTab(tab);
+  tabs.push(tab);
+  activate(tab);
+  if (url && url !== 'newtab') navigate(tab, url);
+  renderTabs();
+  return tab;
+}
+
+function bindTab(tab) {
+  const wv = tab.webview;
+
+  wv.addEventListener('did-start-loading', () => {
+    if (tab === activeTab) setLoading(true);
+  });
+
+  wv.addEventListener('did-stop-loading', () => {
+    if (tab === activeTab) { setLoading(false); updateNav(); refreshAdBlock(); }
+  });
+
+  wv.addEventListener('page-title-updated', (event) => {
+    tab.title = (event && event.title) ? event.title : tab.title;
+    renderTabs();
+  });
+
+  wv.addEventListener('did-navigate', (event) => {
+    tab.url = (event && event.url) || tab.url;
+    if (tab === activeTab) { syncOmni(); refreshViews(); }
+    renderTabs();
+    updateNav();
+    // تحذير من الصفحات غير المشفّرة (localhost والشبكة المحلية مستثناة)
+    if (/^http:\/\//i.test(tab.url) && !/^http:\/\/(localhost|127\.0\.0\.1|\[?::1\]?|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(tab.url)) {
+      toast('تحذير: الصفحة دي مش مشفّرة (HTTP). متحطش فيها بيانات حساسة.');
+    }
+  });
+
+  wv.addEventListener('did-navigate-in-page', (event) => {
+    tab.url = (event && event.url) || tab.url;
+    if (tab === activeTab) syncOmni();
+  });
+
+  wv.addEventListener('did-fail-load', (event) => {
+    if (!event || event.errorCode === -3) return; // -3 = المستخدم وقف التحميل
+    if (tab === activeTab) {
+      setLoading(false);
+      toast('الصفحة مش راجعة. اتأكد من الإنترنت أو من عنوان الموقع.');
+    }
+  });
+}
+
+function activate(tab) {
+  activeTab = tab;
+  refreshViews();
+  syncOmni();
+  renderTabs();
+  updateNav();
+  refreshAdBlock();
+}
+
+function closeTab(tab) {
+  const index = tabs.indexOf(tab);
+  if (index === -1) return;
+  tabs.splice(index, 1);
+  if (tab.webview && tab.webview.parentNode) tab.webview.parentNode.removeChild(tab.webview);
+  if (tab === activeTab) {
+    const next = tabs[Math.min(index, tabs.length - 1)];
+    if (next) activate(next);
+    else newTab();
+  }
+  renderTabs();
+}
+
+function refreshViews() {
+  const onSite = !!(activeTab && activeTab.url !== 'newtab');
+  for (const t of tabs) {
+    const visible = onSite && t === activeTab;
+    t.webview.classList.toggle('hidden', !visible);
+  }
+  document.body.dataset.view = onSite ? 'site' : 'newtab';
+}
+
+function syncOmni() {
+  let value = '';
+  if (activeTab && activeTab.url !== 'newtab') {
+    value = activeTab.url;
+    try { value = decodeURI(value); } catch (err) { /* سيب العنوان زي ما هو */ }
+  }
+  omniEl.value = value;
+}
+
+function renderTabs() {
+  tabsEl.textContent = '';
+  for (const tab of tabs) {
+    const el = document.createElement('div');
+    el.className = 'tab' + (tab === activeTab ? ' active' : '');
+    el.dataset.id = String(tab.id);
+    el.title = tab.title;
+
+    const title = document.createElement('span');
+    title.className = 't-title';
+    title.textContent = tab.title || 'تبويب جديد';
+
+    const close = document.createElement('button');
+    close.className = 't-close';
+    close.dataset.close = String(tab.id);
+    close.textContent = '×';
+    close.title = 'اقفل التبويب';
+    close.setAttribute('aria-label', 'اقفل التبويب');
+
+    el.appendChild(title);
+    el.appendChild(close);
+    tabsEl.appendChild(el);
+  }
+}
+
+tabsEl.addEventListener('click', (event) => {
+  const closeId = event.target.closest('[data-close]');
+  if (closeId) {
+    const tab = tabs.find((t) => String(t.id) === closeId.dataset.close);
+    if (tab) closeTab(tab);
+    return;
+  }
+  const tabEl = event.target.closest('.tab');
+  if (tabEl) {
+    const tab = tabs.find((t) => String(t.id) === tabEl.dataset.id);
+    if (tab) activate(tab);
+  }
+});
+
+function navigate(tab, url) {
+  if (!tab || !url) return;
+  tab.url = url;
+  try {
+    tab.webview.src = url;
+  } catch (err) {
+    toast('مش قادر أفتح العنوان ده.');
+  }
+  if (tab === activeTab) { refreshViews(); syncOmni(); }
+}
+
+function updateNav() {
+  const wv = activeTab && activeTab.webview;
+  let canBack = false;
+  let canForward = false;
+  try {
+    canBack = !!(wv && wv.canGoBack && wv.canGoBack());
+    canForward = !!(wv && wv.canGoForward && wv.canGoForward());
+  } catch (err) { /* التبويب لسه بيحمّل */ }
+  $('#back').disabled = !canBack;
+  $('#forward').disabled = !canForward;
+}
+
+function setLoading(on) {
+  loadbar.classList.toggle('on', on);
+  if (!on) {
+    loadbar.classList.remove('on');
+    loadbar.classList.add('done');
+    setTimeout(() => loadbar.classList.remove('done'), 320);
+  }
+}
+
+/* ================= شريط العنوان ================= */
+
+function normalizeInput(value) {
+  const v = String(value || '').trim();
+  if (!v) return null;
+  if (/^https?:\/\//i.test(v)) return v;
+  // أي بروتوكول تاني صراحةً (file: javascript: data: ...) ممنوع لأسباب أمنية
+  if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return false;
+  if (/^localhost(:\d+)?(\/.*)?$/i.test(v)) return 'http://' + v;
+  if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(v) && !v.includes(' ')) return 'https://' + v;
+  return 'https://www.google.com/search?q=' + encodeURIComponent(v);
+}
+
+function go(value) {
+  const url = normalizeInput(value);
+  if (!url) {
+    if (url === false) toast('العنوان ده مش مسموح بيه. التصفح بـ http و https بس.');
+    return;
+  }
+  if (!activeTab) newTab();
+  navigate(activeTab, url);
+}
+
+omniEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    go(omniEl.value);
+    omniEl.blur();
+  }
+  if (event.key === 'Escape') {
+    syncOmni();
+    omniEl.blur();
+  }
+});
+
+$('#back').addEventListener('click', () => {
+  try { if (activeTab && activeTab.webview.canGoBack()) activeTab.webview.goBack(); } catch (err) { /* */ }
+});
+$('#forward').addEventListener('click', () => {
+  try { if (activeTab && activeTab.webview.canGoForward()) activeTab.webview.goForward(); } catch (err) { /* */ }
+});
+$('#reload').addEventListener('click', () => {
+  if (!activeTab) return;
+  if (activeTab.url === 'newtab') { location.reload(); return; }
+  try { activeTab.webview.reload(); } catch (err) { /* */ }
+});
+$('#newtab-btn').addEventListener('click', () => newTab());
+
+/* ================= الصفحة الرئيسية ================= */
+
+const SHORTCUTS = [
+  { label: 'يوتيوب', icon: 'icons/youtube.svg', url: 'https://www.youtube.com' },
+  { label: 'إنستجرام', icon: 'icons/instagram.svg', url: 'https://www.instagram.com' },
+  { label: 'فيسبوك', icon: 'icons/facebook.svg', url: 'https://www.facebook.com' },
+  { label: 'واتساب', icon: 'icons/whatsapp.svg', url: 'https://web.whatsapp.com' },
+  { label: 'ويكيبيديا', icon: 'icons/wikipedia.svg', url: 'https://ar.wikipedia.org' },
+  { label: 'إكس', icon: 'icons/x.svg', url: 'https://x.com' }
+];
+
+function renderShortcuts() {
+  const host = $('#shortcuts');
+  host.textContent = '';
+  for (const item of SHORTCUTS) {
+    const btn = document.createElement('button');
+    btn.className = 'shortcut';
+    btn.type = 'button';
+    btn.title = item.url;
+
+    const badge = document.createElement('img');
+    badge.className = 'sc-badge';
+    badge.src = item.icon;
+    badge.setAttribute('aria-hidden', 'true');
+    badge.draggable = false;
+
+    const label = document.createElement('span');
+    label.className = 'sc-label';
+    label.textContent = item.label;
+
+    btn.appendChild(badge);
+    btn.appendChild(label);
+    btn.addEventListener('click', () => go(item.url));
+    host.appendChild(btn);
+  }
+}
+
+$('#nt-search').addEventListener('submit', (event) => {
+  event.preventDefault();
+  go($('#nt-input').value);
+});
+
+for (const chip of document.querySelectorAll('.nt-chips .chip')) {
+  chip.addEventListener('click', () => go(chip.dataset.search || chip.textContent));
+}
+
+function tickClock() {
+  const now = new Date();
+  const hour = now.getHours();
+  $('#nt-greet').textContent = hour < 12 ? 'صباح الخير' : 'مساء الخير';
+  try {
+    $('#nt-date').textContent = now.toLocaleDateString('ar-EG', {
+      weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+    });
+    $('#nt-clock').textContent = now.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+  } catch (err) {
+    $('#nt-date').textContent = now.toDateString();
+    $('#nt-clock').textContent = now.toTimeString().slice(0, 5);
+  }
+}
+
+/* ================= المساعد الذكي ================= */
+
+const SYSTEM_PROMPT = 'انت "المساعد" جوه متصفح مصري اسمه فذلكة. بتتكلم عربي مصري بسيط ومحترم. ' +
+  'ردودك مختصرة ومرتبة، وبتستخدم نقاط لو الكلام طويل. لو اتبعتلك محتوى صفحة، اعتمد عليه في الإجابة ' +
+  'وقول بصراحة لو حاجة مش موجودة فيه. متخترعش معلومات.';
+
+const history = [];
+let busy = false;
+
+function setStatus(state) {
+  const dot = $('#ai-dot');
+  const label = $('#ai-status');
+  dot.className = 'dot' + (state === 'ok' ? ' ok' : state === 'bad' ? ' bad' : '');
+  label.textContent = state === 'ok' ? 'متوصل' : state === 'bad' ? 'مش راد' : 'لسه مش متوصل';
+}
+
+function emptyStateHtml() {
+  return '<div class="empty">' +
+    '<h3>المساعد لسه محتاج موديل</h3>' +
+    '<p>النسخة دي بتشتغل بموديل مجاني بيشتغل على جهازك. خطوتين وخلاص:</p>' +
+    '<ol>' +
+    '<li>نزّل <b>Ollama</b> من موقع ollama.com (مجاني).</li>' +
+    '<li>افتح التيرمنال واكتب: <code>ollama run qwen2.5:3b</code></li>' +
+    '</ol>' +
+    '<p>أو من ⚙️ فوق حط مفتاح <b>Groq</b> المجاني. من غير أي موديل، اللوحة دي هتفضل شكل بس.</p>' +
+    '<p class="hint">لو جهازك ضعيف، استخدم موديل أصغر زي qwen2.5:1.5b.</p>' +
+    '</div>';
+}
+
+function renderLog() {
+  aiLogEl.textContent = '';
+  if (history.length === 0) {
+    const box = document.createElement('div');
+    box.innerHTML = emptyStateHtml();
+    aiLogEl.appendChild(box);
+    return;
+  }
+  for (const item of history) {
+    const el = document.createElement('div');
+    el.className = 'msg ' + (item.role === 'user' ? 'user' : item.role === 'note' ? 'note' : 'bot');
+    el.textContent = item.content;
+    aiLogEl.appendChild(el);
+  }
+  if (busy) {
+    const el = document.createElement('div');
+    el.className = 'msg bot pending';
+    el.textContent = 'بيفكر…';
+    aiLogEl.appendChild(el);
+  }
+  aiLogEl.scrollTop = aiLogEl.scrollHeight;
+}
+
+function pushMessage(role, content) {
+  history.push({ role, content });
+  renderLog();
+}
+
+async function grabPageText() {
+  const tab = activeTab;
+  if (!tab || tab.url === 'newtab' || !tab.webview) return null;
+  try {
+    const text = await tab.webview.executeJavaScript(
+      "(() => { const n = document.querySelector('article, main') || document.body; " +
+      "return n ? (n.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 6000) : ''; })()",
+      true
+    );
+    return { title: tab.title || '', url: tab.url, text: String(text || '') };
+  } catch (err) {
+    return { title: tab.title || '', url: tab.url, text: '' };
+  }
+}
+
+function explainError(res) {
+  const code = (res && res.code) || '';
+  if (code === 'network') {
+    return 'مش قادر أوصل للخدمة. لو بتستخدم Ollama: اتأكد إنه شغال على جهازك. لو خدمة أونلاين: اتأكد من النت.';
+  }
+  if (code === 'no-base-url') return 'مفيش عنوان خدمة محفوظ. افتح ⚙️ واكتب العنوان.';
+  if (code === 'bad-base-url') return 'عنوان الخدمة مش صحيح. لازم يبدأ بـ https:// أو http://.';
+  if (code === 'too-large') return 'الطلب كبير أوي. الصفحة دي طويلة جداً، جرب صفحة أقصر.';
+  if (code === 'no-model') return 'مفيش اسم موديل محفوظ. افتح ⚙️ واكتب اسم الموديل.';
+  if (code === 'http-401' || code === 'http-403') return 'المفتاح مرفوض. راجع المفتاح في ⚙️.';
+  if (code === 'http-404') return 'العنوان أو اسم الموديل مش موجود. راجع الإعدادات في ⚙️.';
+  if (code === 'http-429') return 'الخدمة رفضت الطلب (حد الاستخدام). استنى شوية وجرب تاني.';
+  if (code === 'empty') return 'الخدمة ردّت برد فاضي. جرب تاني أو غيّر الموديل.';
+  return 'حصل خطأ (' + (code || 'غير معروف') + '). جرب تاني أو راجع الإعدادات.';
+}
+
+async function callModel(messages) {
+  if (!api.aiChat) return { ok: false, code: 'no-bridge' };
+  return api.aiChat({
+    baseUrl: settings.baseUrl,
+    apiKey: settings.apiKey,
+    model: settings.model,
+    messages
+  });
+}
+
+async function ask(userText, opts) {
+  const options = opts || {};
+  const text = String(userText || '').trim();
+  if (!text || busy) return;
+
+  if (!settings.baseUrl || !settings.model) {
+    toast('ظبط إعدادات المساعد الأول من ⚙️');
+    openSettings(true);
+    return;
+  }
+
+  if (options.withPage && (!activeTab || activeTab.url === 'newtab')) {
+    toast('افتح صفحة الأول وبعدين أطلب التلخيص.');
+    return;
+  }
+
+  pushMessage('user', text);
+  busy = true;
+  renderLog();
+
+  let page = null;
+  if (options.withPage) {
+    page = await grabPageText();
+    if (!page || !page.text) {
+      pushMessage('note', 'مش عارف أقرا محتوى الصفحة دي (ممكن تكون صفحة محمية أو لسه بتحمّل). هجاوب من غير محتواها.');
+    }
+  }
+
+  const messages = [{ role: 'system', content: SYSTEM_PROMPT }];
+  if (page && page.text) {
+    messages.push({
+      role: 'system',
+      content: 'محتوى الصفحة المفتوحة دلوقتي:\nالعنوان: ' + page.title +
+        '\nاللينك: ' + page.url + '\nالنص:\n' + page.text
+    });
+  }
+  for (const item of history.slice(-8)) {
+    if (item.role === 'user' || item.role === 'assistant') messages.push({ role: item.role, content: item.content });
+  }
+
+  const res = await callModel(messages);
+  busy = false;
+
+  if (res && res.ok) {
+    setStatus('ok');
+    pushMessage('assistant', res.text);
+  } else {
+    setStatus('bad');
+    pushMessage('note', explainError(res || {}));
+    renderLog();
+  }
+}
+
+$('#ai-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const value = aiInputEl.value;
+  aiInputEl.value = '';
+  autoGrow();
+  ask(value, { withPage: false });
+});
+
+aiInputEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault();
+    $('#ai-form').requestSubmit();
+  }
+});
+
+function autoGrow() {
+  aiInputEl.style.height = 'auto';
+  aiInputEl.style.height = Math.min(aiInputEl.scrollHeight, 110) + 'px';
+}
+aiInputEl.addEventListener('input', autoGrow);
+
+$('#ai-summarize').addEventListener('click', () => ask('لخّص لي الصفحة دي بالعربي في 5 نقط مختصرة.', { withPage: true }));
+$('#ai-translate').addEventListener('click', () => ask('ترجم أهم محتوى الصفحة دي للعربي.', { withPage: true }));
+$('#ai-points').addEventListener('click', () => ask('إيه أهم النقط اللي في الصفحة دي؟', { withPage: true }));
+
+/* ---- فتح وقفل اللوحة ---- */
+
+function setPanel(open) {
+  stageEl.classList.toggle('panel-open', open);
+  $('#ai-btn').classList.toggle('on', open);
+  if (open) {
+    renderLog();
+    setTimeout(() => { try { aiInputEl.focus(); } catch (err) { /* */ } }, 80);
+  }
+}
+
+$('#ai-btn').addEventListener('click', () => setPanel(!stageEl.classList.contains('panel-open')));
+$('#ai-close').addEventListener('click', () => setPanel(false));
+
+/* ---- إعدادات المساعد ---- */
+
+function fillSettingsForm() {
+  $('#set-preset').value = settings.preset;
+  $('#set-base').value = settings.baseUrl;
+  $('#set-model').value = settings.model;
+  $('#set-key').value = settings.apiKey;
+}
+
+function openSettings(force) {
+  const box = $('#ai-settings');
+  const willOpen = typeof force === 'boolean' ? force : box.classList.contains('hidden');
+  box.classList.toggle('hidden', !willOpen);
+  if (willOpen) fillSettingsForm();
+}
+
+$('#ai-settings-btn').addEventListener('click', () => openSettings());
+
+$('#set-preset').addEventListener('change', (event) => {
+  const preset = PRESETS[event.target.value] || PRESETS.custom;
+  $('#set-base').value = preset.baseUrl;
+  $('#set-model').value = preset.model;
+});
+
+$('#set-save').addEventListener('click', () => {
+  settings = {
+    preset: $('#set-preset').value,
+    baseUrl: $('#set-base').value.trim(),
+    model: $('#set-model').value.trim(),
+    apiKey: $('#set-key').value.trim()
+  };
+  saveSettings();
+  setStatus('unknown');
+  openSettings(false);
+  toast('تم حفظ إعدادات المساعد.');
+});
+
+$('#set-test').addEventListener('click', async () => {
+  const draft = {
+    baseUrl: $('#set-base').value.trim(),
+    model: $('#set-model').value.trim(),
+    apiKey: $('#set-key').value.trim()
+  };
+  const btn = $('#set-test');
+  btn.disabled = true;
+  btn.textContent = 'بيجرب…';
+  const res = await api.aiChat({
+    baseUrl: draft.baseUrl,
+    apiKey: draft.apiKey,
+    model: draft.model,
+    messages: [{ role: 'user', content: 'قول كلمة: تمام' }]
+  });
+  btn.disabled = false;
+  btn.textContent = 'اختبر الاتصال';
+  if (res && res.ok) {
+    setStatus('ok');
+    toast('تمام، الاتصال شغال ✅');
+  } else {
+    setStatus('bad');
+    toast(explainError(res || {}));
+  }
+});
+
+/* ---- لينكات تفتح في تاب جديد (من الصفحات) ---- */
+
+if (api.onOpenInNewTab) {
+  api.onOpenInNewTab((url) => {
+    if (!/^https?:\/\//i.test(url || '')) return;
+    newTab(url);
+  });
+}
+
+/* ================= اختصارات الكيبورد ================= */
+
+document.addEventListener('keydown', (event) => {
+  const ctrl = event.ctrlKey || event.metaKey;
+  if (ctrl && event.key.toLowerCase() === 't') { event.preventDefault(); newTab(); return; }
+  if (ctrl && event.key.toLowerCase() === 'w') { event.preventDefault(); if (activeTab) closeTab(activeTab); return; }
+  if (ctrl && event.key.toLowerCase() === 'l') { event.preventDefault(); omniEl.focus(); omniEl.select(); return; }
+  if (ctrl && event.key.toLowerCase() === 'j') { event.preventDefault(); setPanel(!stageEl.classList.contains('panel-open')); return; }
+  if (event.key === 'F5') { event.preventDefault(); $('#reload').click(); return; }
+  if (event.altKey && event.key === 'ArrowLeft') { event.preventDefault(); $('#back').click(); return; }
+  if (event.altKey && event.key === 'ArrowRight') { event.preventDefault(); $('#forward').click(); return; }
+});
+
+/* ================= حاجب الإعلانات ================= */
+
+const adBtn = $('#adblock-btn');
+const adCountEl = $('#adblock-count');
+let adBlockOn = true;
+
+function activeWebContentsId() {
+  const wv = activeTab && activeTab.webview;
+  try {
+    return wv && wv.getWebContentsId ? wv.getWebContentsId() : -1;
+  } catch (err) {
+    return -1;
+  }
+}
+
+async function refreshAdBlock() {
+  if (!api.adblock) return;
+  const res = await api.adblock({ action: 'stats', webContentsId: activeWebContentsId() });
+  if (!res) return;
+  adBlockOn = !!res.enabled;
+  adBtn.classList.toggle('off', !adBlockOn);
+  adBtn.title = adBlockOn ? 'حجب الإعلانات شغال' : 'حجب الإعلانات مقفول';
+  const count = Number(res.count) || 0;
+  adCountEl.textContent = String(count);
+  adCountEl.style.display = (adBlockOn && count > 0) ? 'grid' : 'none';
+}
+
+adBtn.addEventListener('click', async () => {
+  if (!api.adblock) return;
+  const res = await api.adblock({ action: 'toggle' });
+  adBlockOn = !!(res && res.enabled);
+  adBtn.classList.toggle('off', !adBlockOn);
+  toast(adBlockOn
+    ? 'حاجب الإعلانات شغال. اعمل تحديث للصفحة عشان يشتغل عليها.'
+    : 'حاجب الإعلانات اتقفل.');
+  refreshAdBlock();
+});
+
+/* ================= مواقيت الصلاة ================= */
+
+const PRAYER_KEY = 'fazlaka.prayers.v1';
+const PRAYER_ORDER = [
+  { key: 'fajr', name: 'الفجر' },
+  { key: 'sunrise', name: 'الشروق' },
+  { key: 'dhuhr', name: 'الظهر' },
+  { key: 'asr', name: 'العصر' },
+  { key: 'maghrib', name: 'المغرب' },
+  { key: 'isha', name: 'العشاء' }
+];
+const NEXT_ORDER = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
+const CITY_LABELS = {
+  cairo: 'القاهرة', alexandria: 'الإسكندرية', giza: 'الجيزة', 'port said': 'بورسعيد',
+  suez: 'السويس', luxor: 'الأقصر', aswan: 'أسوان', mansoura: 'المنصورة', tanta: 'طنطا',
+  ismailia: 'الإسماعيلية', faiyum: 'الفيوم', zagazig: 'الزقازيق', asyut: 'أسيوط',
+  damietta: 'دمياط', hurghada: 'الغردقة', 'sharm el sheikh': 'شرم الشيخ'
+};
+
+let prayerState = { city: 'Cairo', country: 'Egypt', date: '', timings: null, hijri: '' };
+
+function loadPrayerState() {
+  try {
+    const raw = localStorage.getItem(PRAYER_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (saved && typeof saved === 'object') {
+      prayerState = {
+        city: saved.city || prayerState.city,
+        country: saved.country || prayerState.country,
+        date: saved.date || '',
+        timings: saved.timings || null,
+        hijri: saved.hijri || ''
+      };
+    }
+  } catch (err) { /* ignore */ }
+}
+
+function todayKey() {
+  const d = new Date();
+  return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+}
+
+function cityLabel() {
+  const key = String(prayerState.city || '').toLowerCase();
+  return CITY_LABELS[key] || prayerState.city || 'القاهرة';
+}
+
+function minutesOf(hhmm) {
+  const parts = String(hhmm || '').split(':');
+  const h = Number(parts[0]);
+  const m = Number(parts[1]);
+  if (isNaN(h) || isNaN(m)) return -1;
+  return h * 60 + m;
+}
+
+function fmtPrayerTime(hhmm) {
+  const total = minutesOf(hhmm);
+  if (total < 0) return hhmm;
+  const d = new Date();
+  d.setHours(Math.floor(total / 60), total % 60, 0, 0);
+  try {
+    return d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+  } catch (err) {
+    return hhmm;
+  }
+}
+
+function nextPrayerKey() {
+  if (!prayerState.timings) return null;
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  for (const key of NEXT_ORDER) {
+    const t = prayerState.timings[key];
+    if (t && minutesOf(t) > nowMin) return key;
+  }
+  return 'fajr';
+}
+
+function renderPrayers(loading, failed) {
+  const row = $('#pr-row');
+  const note = $('#pr-note');
+  $('#pr-city-btn').textContent = cityLabel();
+  $('#pr-hijri').textContent = prayerState.hijri || '';
+  row.textContent = '';
+
+  if (!prayerState.timings) {
+    note.textContent = loading ? 'بنجيب مواقيت الصلاة…'
+      : (failed ? 'مواقيت الصلاة مش متاحة دلوقتي (محتاجة إنترنت).' : '');
+    return;
+  }
+
+  const next = nextPrayerKey();
+  for (const item of PRAYER_ORDER) {
+    const value = prayerState.timings[item.key];
+    if (!value) continue;
+    const pill = document.createElement('div');
+    pill.className = 'pr-pill' + (item.key === next ? ' next' : '');
+    const name = document.createElement('span');
+    name.className = 'pr-name';
+    name.textContent = item.name;
+    const time = document.createElement('span');
+    time.className = 'pr-time';
+    time.textContent = fmtPrayerTime(value);
+    pill.appendChild(name);
+    pill.appendChild(time);
+    row.appendChild(pill);
+  }
+  const nextName = (PRAYER_ORDER.find((p) => p.key === next) || {}).name || '';
+  note.textContent = nextName ? 'الصلاة الجاية: ' + nextName : '';
+}
+
+async function ensurePrayers(force) {
+  if (!api.prayerTimes) return;
+  const fresh = prayerState.timings && prayerState.date === todayKey();
+  if (fresh && !force) { renderPrayers(false, false); return; }
+  renderPrayers(true, false);
+  const res = await api.prayerTimes({ city: prayerState.city, country: prayerState.country });
+  if (res && res.ok) {
+    prayerState.date = todayKey();
+    prayerState.timings = res.timings;
+    prayerState.hijri = res.hijri || '';
+    try { localStorage.setItem(PRAYER_KEY, JSON.stringify(prayerState)); } catch (err) { /* ignore */ }
+    renderPrayers(false, false);
+  } else {
+    prayerState.timings = null;
+    renderPrayers(false, true);
+  }
+}
+
+$('#pr-city-btn').addEventListener('click', () => {
+  const form = $('#pr-edit');
+  form.classList.toggle('hidden');
+  if (!form.classList.contains('hidden')) $('#pr-city-input').focus();
+});
+
+$('#pr-edit').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const raw = $('#pr-city-input').value.trim();
+  if (!raw) return;
+  const parts = raw.split(',').map((x) => x.trim()).filter(Boolean);
+  prayerState.city = parts[0];
+  prayerState.country = parts[1] || 'Egypt';
+  prayerState.date = '';
+  $('#pr-edit').classList.add('hidden');
+  $('#pr-city-input').value = '';
+  await ensurePrayers(true);
+});
+
+/* ================= بدء التشغيل ================= */
+
+function boot() {
+  renderShortcuts();
+  tickClock();
+  setInterval(tickClock, 20000);
+  setStatus('unknown');
+  newTab();
+  renderLog();
+  loadPrayerState();
+  ensurePrayers(false);
+  refreshAdBlock();
+
+  // حالات بتتستخدم لتصوير الشاشة وقت التطوير بس
+  const state = new URLSearchParams(location.search).get('state');
+  if (state === 'panel') setPanel(true);
+  if (state === 'site') {
+    setPanel(true);
+    navigate(activeTab, 'https://ar.wikipedia.org/wiki/%D9%85%D8%B5%D8%B1');
+  }
+  if (state === 'update') {
+    setTimeout(() => showUpdate({ status: 'available', current: '0.2.0', version: '0.3.0', notes: 'ميزة جديدة وإصلاحات', canInstall: true }), 800);
+  }
+  if (state === 'settings') {
+    setPanel(true);
+    openSettings(true);
+  }
+}
+
+/* ================= التحديث التلقائي ================= */
+
+const updBar = $('#update-bar');
+const updMsg = $('#update-msg');
+const updGo = $('#update-go');
+const updLater = $('#update-later');
+const updCheck = $('#update-check');
+let updDismissed = '';
+
+function showUpdate(s) {
+  if (!s) return;
+  if (s.current) $('#ver-badge').textContent = 'v' + s.current;
+  const bar = (msg, btn, act) => {
+    updMsg.textContent = msg;
+    updGo.textContent = btn || '';
+    updGo.hidden = !btn;
+    updGo.dataset.act = act || '';
+    updLater.hidden = act === 'busy';
+    updBar.dataset.kind = s.status;
+    updBar.hidden = false;
+  };
+  if (s.status === 'available') {
+    if (updDismissed === s.version && !s.manual) { updBar.hidden = true; return; }
+    const notes = s.notes ? ' — ' + s.notes : '';
+    if (s.canInstall) bar('فيه نسخة جديدة من فذلكة: ' + s.version + notes, 'حدّث الآن', 'install');
+    else bar('فيه نسخة جديدة من فذلكة: ' + s.version + '. النسخة دي بتتحدّث يدوي.', 'افتح صفحة التحميل', 'page');
+  } else if (s.status === 'installing') {
+    bar('بنحمّل النسخة ' + (s.version || '') + ' ونتأكد إنها سليمة…', '', 'busy');
+  } else if (s.status === 'ready') {
+    bar('اتحدّثت لنسخة ' + s.version + '. أعد التشغيل عشان تبدأ بيها.', 'أعد التشغيل الآن', 'restart');
+  } else if (s.status === 'checking') {
+    bar('بنشوف لو فيه تحديث…', '', 'busy');
+  } else if (s.status === 'error') {
+    bar('التحديث ماتمش وماتغيّرش حاجة عندك. جرّب تاني بعدين.', '', 'busy');
+    updLater.hidden = false;
+  } else {
+    updBar.hidden = true;
+  }
+}
+
+updGo.addEventListener('click', async () => {
+  const act = updGo.dataset.act;
+  if (act === 'install') showUpdate(await api.update.install());
+  else if (act === 'restart') api.update.restart();
+  else if (act === 'page') api.update.openPage();
+});
+updLater.addEventListener('click', () => {
+  const v = updBar.dataset.version;
+  if (v) updDismissed = v;
+  updBar.hidden = true;
+});
+updCheck.addEventListener('click', async () => {
+  const s = await api.update.check();
+  if (s.status === 'disabled') toast('التحديث التلقائي لسه مش متفعّل في النسخة دي');
+  else if (s.status === 'up-to-date' || s.status === 'idle' || s.upToDate) toast('انت على آخر نسخة');
+  else if (s.status === 'error') toast('ماقدرناش نتأكد من التحديثات. جرّب تاني بعدين');
+  if (s.status === 'available') { s.manual = true; updBar.dataset.version = s.version; }
+  showUpdate(s);
+});
+if (api.update) {
+  api.update.onState((s) => { if (s.status === 'available') updBar.dataset.version = s.version; showUpdate(s); });
+  api.update.state().then(showUpdate);
+} else {
+  updCheck.hidden = true;
+}
+
+
+boot();

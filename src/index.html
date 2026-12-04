@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'" />
+  <title>فذلكة — متصفح مصري</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body data-view="newtab">
+  <div id="app">
+
+    <!-- شريط التبويبات -->
+    <header id="topbar">
+      <div id="brand">
+        <img src="logo.png" alt="" width="26" height="26" style="border-radius:6px" />
+        <span>فذلكة</span>
+      </div>
+      <div id="tabs" role="tablist"></div>
+      <button id="newtab-btn" class="icon-btn plus" title="تبويب جديد (Ctrl+T)" aria-label="تبويب جديد">+</button>
+    </header>
+
+    <!-- شريط العنوان -->
+    <div id="toolbar">
+      <div class="nav-btns">
+        <button id="back" class="icon-btn" title="رجوع (Alt+←)" aria-label="رجوع">
+          <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="forward" class="icon-btn" title="تقدّم (Alt+→)" aria-label="تقدّم">
+          <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="reload" class="icon-btn" title="إعادة تحميل (F5)" aria-label="إعادة تحميل">
+          <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+
+      <div id="omni-wrap">
+        <svg class="omni-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/>
+          <path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <input id="omni" type="text" dir="ltr" autocomplete="off" spellcheck="false"
+               placeholder="ابحث في فذلكة أو اكتب عنوان موقع…" />
+      </div>
+
+      <button id="adblock-btn" class="icon-btn shield" title="حجب الإعلانات (شغال)" aria-label="حجب الإعلانات">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+          <path d="M8.8 12.2l2.3 2.3 4.1-4.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span id="adblock-count" class="ad-count">0</span>
+      </button>
+
+      <button id="ai-btn" class="ai-btn" title="المساعد الذكي (Ctrl+J)">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3l1.8 4.7L18.5 9.5 13.8 11.3 12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" fill="currentColor"/>
+          <path d="M18.5 15l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9z" fill="currentColor" opacity=".8"/>
+        </svg>
+        <span>المساعد</span>
+      </button>
+    </div>
+
+    <!-- شريط التحديث -->
+    <div id="update-bar" hidden role="status">
+      <span id="update-msg"></span>
+      <span id="update-actions">
+        <button id="update-go" class="up-primary" type="button"></button>
+        <button id="update-later" class="up-ghost" type="button">بعدين</button>
+      </span>
+    </div>
+
+    <!-- مساحة العرض -->
+    <main id="stage">
+      <div id="pages">
+        <div id="loadbar"></div>
+
+        <!-- الصفحة الرئيسية (تبويب جديد) -->
+        <section id="newtab">
+          <div class="nt-inner">
+            <img src="logo.png" alt="فذلكة" width="130" height="130" style="border-radius:28px;box-shadow:0 8px 30px #0008" />
+            <h1>فذلكة</h1>
+            <p class="tagline tagline-main">يفهمها وهي طايرة</p>
+            <p class="tagline">اسأل بالمصري، وخد الخلاصة</p>
+            <span class="ver-badge" dir="ltr" id="ver-badge">v0.2</span>
+            <button id="update-check" class="update-link" type="button">تحقق من التحديثات</button>
+
+            <form id="nt-search" class="nt-search">
+              <input id="nt-input" type="text" autocomplete="off" placeholder="اسألني أي حاجة… أو اكتب عنوان موقع" />
+              <button type="submit" aria-label="ابحث">
+                <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+              </button>
+            </form>
+
+            <div class="nt-chips">
+              <button class="chip" data-search="أهم أخبار مصر النهاردة">أهم أخبار مصر النهاردة</button>
+              <button class="chip" data-search="شرح مبسط للذكاء الاصطناعي بالعربي">شرح الذكاء الاصطناعي بالعربي</button>
+              <button class="chip" data-search="أفضل أماكن سياحية في مصر">أماكن سياحية في مصر</button>
+            </div>
+
+            <div class="nt-shortcuts" id="shortcuts"></div>
+
+            <div id="prayers" class="prayers">
+              <div class="pr-head">
+                <span class="pr-title">مواقيت الصلاة</span>
+                <button id="pr-city-btn" class="pr-city" type="button" title="تغيير المدينة">القاهرة</button>
+                <span id="pr-hijri" class="pr-hijri"></span>
+              </div>
+              <div id="pr-row" class="pr-row"></div>
+              <div id="pr-note" class="pr-note"></div>
+              <form id="pr-edit" class="pr-edit hidden">
+                <input id="pr-city-input" type="text" dir="ltr" autocomplete="off"
+                       placeholder="Cairo أو Alexandria, Egypt" />
+                <button type="submit" class="primary">حفظ</button>
+              </form>
+            </div>
+
+            <div class="nt-foot">
+              <span id="nt-greet"></span>
+              <span class="sep">•</span>
+              <span id="nt-date"></span>
+              <span class="sep">•</span>
+              <span id="nt-clock"></span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- لوحة المساعد الذكي -->
+      <aside id="panel" aria-label="المساعد الذكي">
+        <header class="panel-head">
+          <div class="ph-title">
+            <span class="dot" id="ai-dot"></span>
+            <span class="ph-name">المساعد</span>
+            <span class="ph-status" id="ai-status">لسه مش متوصل</span>
+          </div>
+          <div class="ph-actions">
+            <button id="ai-settings-btn" class="icon-btn" title="إعدادات المساعد" aria-label="إعدادات المساعد">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+            <button id="ai-close" class="icon-btn" title="اقفل اللوحة" aria-label="اقفل اللوحة">
+              <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="ai-settings" class="ai-settings hidden">
+          <label>المزوّد
+            <select id="set-preset">
+              <option value="ollama">Ollama — على جهازك، مجاني بالكامل</option>
+              <option value="groq">Groq — مجاني بمفتاح من موقعهم</option>
+              <option value="custom">مخصص — أي خدمة متوافقة مع OpenAI</option>
+            </select>
+          </label>
+          <label>عنوان الخدمة (Base URL)
+            <input id="set-base" type="text" dir="ltr" autocomplete="off" />
+          </label>
+          <label>اسم الموديل
+            <input id="set-model" type="text" dir="ltr" autocomplete="off" />
+          </label>
+          <label>المفتاح (لو الخدمة بتطلبه)
+            <input id="set-key" type="password" dir="ltr" autocomplete="off" placeholder="اختياري" />
+          </label>
+          <div class="settings-row">
+            <button id="set-save" class="primary" type="button">حفظ</button>
+            <button id="set-test" class="ghost" type="button">اختبر الاتصال</button>
+          </div>
+          <p class="hint">الإعدادات بتتحفظ على جهازك بس، مش بتتبعت لأي حد.</p>
+        </div>
+
+        <div id="ai-log" class="ai-log"></div>
+
+        <div class="ai-chips">
+          <button class="chip" id="ai-summarize" type="button">لخّص الصفحة دي</button>
+          <button class="chip" id="ai-translate" type="button">ترجمها للعربي</button>
+          <button class="chip" id="ai-points" type="button">أهم النقط</button>
+        </div>
+
+        <form id="ai-form" class="ai-form">
+          <textarea id="ai-input" rows="1" placeholder="اسأل عن الصفحة أو أي حاجة…"></textarea>
+          <button type="submit" id="ai-send" class="primary">إرسال</button>
+        </form>
+      </aside>
+    </main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="renderer.js"></script>
+</body>
+</html>
