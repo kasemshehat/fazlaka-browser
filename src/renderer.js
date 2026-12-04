@@ -16,27 +16,104 @@ const aiInputEl = $('#ai-input');
 /* ================= الإعدادات ================= */
 
 const PRESETS = {
-  ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b', apiKey: '' },
-  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile', apiKey: '' },
-  custom: { baseUrl: '', model: '', apiKey: '' }
+  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+  gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
+  openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: '' },
+  custom: { baseUrl: '', model: '' }
 };
-const STORE_KEY = 'fazlaka.settings.v1';
+const STORE_KEY = 'fazlaka.settings.v2';
+const OLD_STORE_KEY = 'fazlaka.settings.v1';
+
+// المحركات: الترتيب الافتراضي هو سلسلة المجاني، وبعدها مفتاحك الخاص.
+const ENGINE_LABELS = {
+  ollama: 'Ollama (على جهازك)',
+  pollinations: 'Pollinations (مجاني)',
+  cloudflare: 'Cloudflare (Gemma 4)',
+  groq: 'Groq (بمفتاحك)',
+  openrouter: 'OpenRouter (بمفتاحك)',
+  github: 'GitHub Models (بمفتاحك)',
+  custom: 'خدمة تانية بمفتاحك'
+};
+const DEFAULT_ORDER = ['ollama', 'pollinations', 'cloudflare', 'groq', 'openrouter', 'github', 'custom'];
+
+// محركات بتتفعّل بمفتاح من المستخدم: العنوان والموديل جاهزين، المستخدم يحط المفتاح بس.
+const KEYED = {
+  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+  openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter/free' },
+  github: { baseUrl: 'https://models.github.ai/inference', model: 'openai/gpt-4o-mini' }
+};
+const CF_DEFAULT_MODEL = '@cf/google/gemma-4-26b-a4b-it';
+
+function defaultSettings() {
+  return {
+    mode: 'auto',
+    order: DEFAULT_ORDER.slice(),
+    enabled: { ollama: true, pollinations: true, cloudflare: true, groq: true, openrouter: true, github: true, custom: true },
+    ollama: { model: 'qwen2.5:3b' },
+    groq: { model: KEYED.groq.model, apiKey: '' },
+    openrouter: { model: KEYED.openrouter.model, apiKey: '' },
+    github: { model: KEYED.github.model, apiKey: '' },
+    cloudflare: { accountId: '', token: '', model: CF_DEFAULT_MODEL },
+    custom: { preset: 'custom', baseUrl: '', model: '', apiKey: '' }
+  };
+}
+
+function str(v, d) { return typeof v === 'string' ? v : d; }
+
+function normalizeSettings(raw) {
+  const d = defaultSettings();
+  const s = raw && typeof raw === 'object' ? raw : {};
+  const order = Array.isArray(s.order) ? s.order.filter((id, i, arr) => DEFAULT_ORDER.includes(id) && arr.indexOf(id) === i) : [];
+  for (const id of DEFAULT_ORDER) if (!order.includes(id)) order.push(id);
+  const en = s.enabled && typeof s.enabled === 'object' ? s.enabled : {};
+  const enabled = {};
+  for (const id of DEFAULT_ORDER) enabled[id] = en[id] === undefined ? true : !!en[id];
+  const o = s.ollama || {};
+  const c = s.cloudflare || {};
+  const u = s.custom || {};
+  return {
+    mode: s.mode === 'auto' || DEFAULT_ORDER.includes(s.mode) ? s.mode : 'auto',
+    order,
+    enabled,
+    ollama: { model: str(o.model, d.ollama.model) || d.ollama.model },
+    groq: { model: str((s.groq || {}).model, d.groq.model) || d.groq.model, apiKey: str((s.groq || {}).apiKey, '') },
+    openrouter: { model: str((s.openrouter || {}).model, d.openrouter.model) || d.openrouter.model, apiKey: str((s.openrouter || {}).apiKey, '') },
+    github: { model: str((s.github || {}).model, d.github.model) || d.github.model, apiKey: str((s.github || {}).apiKey, '') },
+    cloudflare: { accountId: str(c.accountId, ''), token: str(c.token, ''), model: str(c.model, CF_DEFAULT_MODEL) || CF_DEFAULT_MODEL },
+    custom: {
+      preset: PRESETS[u.preset] ? u.preset : 'custom',
+      baseUrl: str(u.baseUrl, ''),
+      model: str(u.model, ''),
+      apiKey: str(u.apiKey, '')
+    }
+  };
+}
 
 function loadSettings() {
-  const fallback = { preset: 'ollama', baseUrl: PRESETS.ollama.baseUrl, model: PRESETS.ollama.model, apiKey: '' };
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return fallback;
-    const s = JSON.parse(raw) || {};
-    return {
-      preset: PRESETS[s.preset] ? s.preset : 'ollama',
-      baseUrl: typeof s.baseUrl === 'string' ? s.baseUrl : fallback.baseUrl,
-      model: typeof s.model === 'string' ? s.model : fallback.model,
-      apiKey: typeof s.apiKey === 'string' ? s.apiKey : ''
-    };
-  } catch (err) {
-    return fallback;
-  }
+    if (raw) return normalizeSettings(JSON.parse(raw));
+    // ترحيل الإعدادات القديمة (النسخة 0.2.0): Ollama بنفس الموديل، وأي خدمة تانية بتبقى "مفتاحك الخاص"
+    const oldRaw = localStorage.getItem(OLD_STORE_KEY);
+    if (oldRaw) {
+      const old = JSON.parse(oldRaw) || {};
+      const next = defaultSettings();
+      if (old.preset === 'ollama' || !old.preset) {
+        if (typeof old.model === 'string' && old.model) next.ollama.model = old.model;
+      } else if (old.preset === 'groq') {
+        next.groq = { model: str(old.model, '') || KEYED.groq.model, apiKey: str(old.apiKey, '') };
+      } else {
+        next.custom = {
+          preset: old.preset === 'groq' ? 'groq' : 'custom',
+          baseUrl: str(old.baseUrl, ''),
+          model: str(old.model, ''),
+          apiKey: str(old.apiKey, '')
+        };
+      }
+      return normalizeSettings(next);
+    }
+  } catch (err) { /* ignore */ }
+  return defaultSettings();
 }
 
 function saveSettings() {
@@ -347,23 +424,20 @@ const SYSTEM_PROMPT = 'انت "المساعد" جوه متصفح مصري اسم
 const history = [];
 let busy = false;
 
-function setStatus(state) {
+function setStatus(state, via) {
   const dot = $('#ai-dot');
   const label = $('#ai-status');
   dot.className = 'dot' + (state === 'ok' ? ' ok' : state === 'bad' ? ' bad' : '');
-  label.textContent = state === 'ok' ? 'متوصل' : state === 'bad' ? 'مش راد' : 'لسه مش متوصل';
+  label.textContent = state === 'ok' ? ('متوصل' + (via ? ' · ' + via : '')) : state === 'bad' ? 'مش راد' : 'لسه مش متوصل';
 }
 
 function emptyStateHtml() {
   return '<div class="empty">' +
-    '<h3>المساعد لسه محتاج موديل</h3>' +
-    '<p>النسخة دي بتشتغل بموديل مجاني بيشتغل على جهازك. خطوتين وخلاص:</p>' +
-    '<ol>' +
-    '<li>نزّل <b>Ollama</b> من موقع ollama.com (مجاني).</li>' +
-    '<li>افتح التيرمنال واكتب: <code>ollama run qwen2.5:3b</code></li>' +
-    '</ol>' +
-    '<p>أو من ⚙️ فوق حط مفتاح <b>Groq</b> المجاني. من غير أي موديل، اللوحة دي هتفضل شكل بس.</p>' +
-    '<p class="hint">لو جهازك ضعيف، استخدم موديل أصغر زي qwen2.5:1.5b.</p>' +
+    '<h3>المساعد جاهز</h3>' +
+    '<p>بيجرب المحركات المجانية بالترتيب لحد ما واحد يرد: <b>Ollama</b> على جهازك، وبعده <b>Pollinations</b>، وبعده <b>Cloudflare</b>.</p>' +
+    '<p>الأفضل والأسرع من غير حدود: نزّل <b>Ollama</b> من ollama.com وشغّل <code>ollama run qwen2.5:3b</code>.</p>' +
+    '<p>ولو كل المجاني وقف، حط مفتاح Groq أو OpenRouter أو GitHub Models من ⚙️ (مجانيين، بمفتاح بس).</p>' +
+    '<p class="hint">كل رد بيبان تحته المحرك اللي جاوب. لو جهازك ضعيف، استخدم موديل أصغر زي qwen2.5:1.5b.</p>' +
     '</div>';
 }
 
@@ -379,6 +453,12 @@ function renderLog() {
     const el = document.createElement('div');
     el.className = 'msg ' + (item.role === 'user' ? 'user' : item.role === 'note' ? 'note' : 'bot');
     el.textContent = item.content;
+    if (item.via) {
+      const via = document.createElement('div');
+      via.className = 'via';
+      via.textContent = item.via;
+      el.appendChild(via);
+    }
     aiLogEl.appendChild(el);
   }
   if (busy) {
@@ -390,8 +470,8 @@ function renderLog() {
   aiLogEl.scrollTop = aiLogEl.scrollHeight;
 }
 
-function pushMessage(role, content) {
-  history.push({ role, content });
+function pushMessage(role, content, via) {
+  history.push({ role, content, via: via || '' });
   renderLog();
 }
 
@@ -426,14 +506,79 @@ function explainError(res) {
   return 'حصل خطأ (' + (code || 'غير معروف') + '). جرب تاني أو راجع الإعدادات.';
 }
 
+function cleanCfAccount(v) {
+  const id = String(v || '').trim();
+  return /^[a-f0-9]{32}$/i.test(id) ? id : '';
+}
+
+// بيبني إعداد محرك واحد، أو null لو لسه مش مظبوط (بيتخطّاه من غير ما يعطّل السلسلة)
+function buildEngine(id) {
+  if (id === 'ollama') {
+    const model = settings.ollama.model.trim();
+    if (!model) return null;
+    return { id, baseUrl: 'http://localhost:11434/v1', model, apiKey: '', timeoutMs: 120000 };
+  }
+  if (id === 'pollinations') {
+    return { id, baseUrl: 'https://text.pollinations.ai', path: '/openai', model: 'openai', apiKey: '', timeoutMs: 60000 };
+  }
+  if (id === 'cloudflare') {
+    const acc = cleanCfAccount(settings.cloudflare.accountId);
+    const token = settings.cloudflare.token.trim();
+    if (!acc || !token) return null;
+    return {
+      id,
+      baseUrl: 'https://api.cloudflare.com/client/v4/accounts/' + acc + '/ai/v1',
+      model: settings.cloudflare.model.trim() || CF_DEFAULT_MODEL,
+      apiKey: token,
+      timeoutMs: 60000
+    };
+  }
+  if (KEYED[id]) {
+    const k = settings[id];
+    if (!k.apiKey.trim()) return null;
+    return { id, baseUrl: KEYED[id].baseUrl, model: k.model.trim() || KEYED[id].model, apiKey: k.apiKey.trim(), timeoutMs: 60000 };
+  }
+  if (id === 'custom') {
+    const c = settings.custom;
+    if (!c.baseUrl.trim() || !c.model.trim()) return null;
+    return { id, baseUrl: c.baseUrl.trim(), model: c.model.trim(), apiKey: c.apiKey.trim(), timeoutMs: 90000 };
+  }
+  return null;
+}
+
+// القائمة اللي هتتجرب فعلاً: تلقائي = بالترتيب (المفعّل والمظبوط بس)، أو محرك واحد بس لو اتحدد يدوي
+function activeEngines() {
+  if (settings.mode !== 'auto') {
+    const one = buildEngine(settings.mode);
+    return one ? [one] : [];
+  }
+  const list = [];
+  for (const id of settings.order) {
+    if (!settings.enabled[id]) continue;
+    const eng = buildEngine(id);
+    if (eng) list.push(eng);
+  }
+  return list;
+}
+
+function attemptReason(code) {
+  if (code === 'network') return 'مش شغال';
+  if (code === 'timeout') return 'اتأخر';
+  if (code === 'http-429' || code === 'http-402') return 'وصل حد الاستخدام';
+  if (code === 'http-401' || code === 'http-403') return 'المفتاح مرفوض';
+  if (code === 'http-404') return 'العنوان أو الموديل غلط';
+  if (code === 'empty') return 'رد فاضي';
+  if (/^http-5/.test(code || '')) return 'الخدمة واقعة';
+  return 'فشل';
+}
+
+function describeAttempts(attempts) {
+  return (attempts || []).map((a) => (ENGINE_LABELS[a.id] || a.id) + ': ' + attemptReason(a.code)).join('، ');
+}
+
 async function callModel(messages) {
-  if (!api.aiChat) return { ok: false, code: 'no-bridge' };
-  return api.aiChat({
-    baseUrl: settings.baseUrl,
-    apiKey: settings.apiKey,
-    model: settings.model,
-    messages
-  });
+  if (!api.aiChain) return { ok: false, code: 'no-bridge' };
+  return api.aiChain({ engines: activeEngines(), messages });
 }
 
 async function ask(userText, opts) {
@@ -441,8 +586,8 @@ async function ask(userText, opts) {
   const text = String(userText || '').trim();
   if (!text || busy) return;
 
-  if (!settings.baseUrl || !settings.model) {
-    toast('ظبط إعدادات المساعد الأول من ⚙️');
+  if (activeEngines().length === 0) {
+    toast('مفيش محرك مفعّل ومظبوط. افتح ⚙️ وظبط واحد.');
     openSettings(true);
     return;
   }
@@ -480,11 +625,23 @@ async function ask(userText, opts) {
   busy = false;
 
   if (res && res.ok) {
-    setStatus('ok');
-    pushMessage('assistant', res.text);
+    const label = ENGINE_LABELS[res.engine] || res.engine || '';
+    setStatus('ok', label);
+    let via = 'جاوب: ' + label;
+    if (res.attempts && res.attempts.length) via += ' (بعد ما ' + describeAttempts(res.attempts) + ')';
+    pushMessage('assistant', res.text, via);
   } else {
     setStatus('bad');
-    pushMessage('note', explainError(res || {}));
+    if (res && res.code === 'all-failed' && settings.mode === 'auto') {
+      const hasKey = ['groq', 'openrouter', 'github', 'custom'].some((id) => !!buildEngine(id));
+      pushMessage('note', 'كل المحركات وقفت دلوقتي (' + describeAttempts(res.attempts) + '). ' +
+        (hasKey ? 'راجع مفاتيحك في ⚙️ أو جرب بعد شوية.' : 'ضيف مفتاحك الخاص (Groq أو OpenRouter أو GitHub Models) من ⚙️ عشان المساعد يكمل.'));
+    } else if (res && res.code === 'all-failed') {
+      const only = res.attempts && res.attempts[0];
+      pushMessage('note', explainError({ code: only ? only.code : 'network' }));
+    } else {
+      pushMessage('note', explainError(res || {}));
+    }
     renderLog();
   }
 }
@@ -530,11 +687,81 @@ $('#ai-close').addEventListener('click', () => setPanel(false));
 
 /* ---- إعدادات المساعد ---- */
 
+let draftOrder = settings.order.slice();
+let draftEnabled = Object.assign({}, settings.enabled);
+
+function renderOrderList() {
+  const ul = $('#set-order');
+  ul.textContent = '';
+  draftOrder.forEach((id, i) => {
+    const li = document.createElement('li');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !!draftEnabled[id];
+    cb.setAttribute('aria-label', ENGINE_LABELS[id]);
+    cb.addEventListener('change', () => { draftEnabled[id] = cb.checked; });
+    const name = document.createElement('span');
+    name.className = 'eng-name';
+    name.textContent = (i + 1) + '. ' + ENGINE_LABELS[id];
+    const up = document.createElement('button');
+    up.type = 'button';
+    up.className = 'mini';
+    up.textContent = '▲';
+    up.title = 'قدّم';
+    up.disabled = i === 0;
+    up.addEventListener('click', () => { [draftOrder[i - 1], draftOrder[i]] = [draftOrder[i], draftOrder[i - 1]]; renderOrderList(); });
+    const down = document.createElement('button');
+    down.type = 'button';
+    down.className = 'mini';
+    down.textContent = '▼';
+    down.title = 'أخّر';
+    down.disabled = i === draftOrder.length - 1;
+    down.addEventListener('click', () => { [draftOrder[i + 1], draftOrder[i]] = [draftOrder[i], draftOrder[i + 1]]; renderOrderList(); });
+    li.append(cb, name, up, down);
+    ul.appendChild(li);
+  });
+}
+
 function fillSettingsForm() {
-  $('#set-preset').value = settings.preset;
-  $('#set-base').value = settings.baseUrl;
-  $('#set-model').value = settings.model;
-  $('#set-key').value = settings.apiKey;
+  draftOrder = settings.order.slice();
+  draftEnabled = Object.assign({}, settings.enabled);
+  $('#set-mode').value = settings.mode;
+  $('#set-ollama-model').value = settings.ollama.model;
+  $('#set-cf-account').value = settings.cloudflare.accountId;
+  $('#set-cf-token').value = settings.cloudflare.token;
+  $('#set-cf-model').value = settings.cloudflare.model;
+  for (const id of Object.keys(KEYED)) {
+    $('#set-' + id + '-model').value = settings[id].model;
+    $('#set-' + id + '-key').value = settings[id].apiKey;
+  }
+  $('#set-preset').value = settings.custom.preset;
+  $('#set-base').value = settings.custom.baseUrl;
+  $('#set-model').value = settings.custom.model;
+  $('#set-key').value = settings.custom.apiKey;
+  renderOrderList();
+}
+
+function readSettingsForm() {
+  return normalizeSettings({
+    mode: $('#set-mode').value,
+    order: draftOrder,
+    enabled: draftEnabled,
+    ollama: { model: $('#set-ollama-model').value.trim() },
+    cloudflare: {
+      accountId: $('#set-cf-account').value.trim(),
+      token: $('#set-cf-token').value.trim(),
+      model: $('#set-cf-model').value.trim()
+    },
+    groq: { model: $('#set-groq-model').value.trim(), apiKey: $('#set-groq-key').value.trim() },
+    openrouter: { model: $('#set-openrouter-model').value.trim(), apiKey: $('#set-openrouter-key').value.trim() },
+    github: { model: $('#set-github-model').value.trim(), apiKey: $('#set-github-key').value.trim() },
+    custom: {
+      preset: $('#set-preset').value,
+      baseUrl: $('#set-base').value.trim(),
+      model: $('#set-model').value.trim(),
+      apiKey: $('#set-key').value.trim()
+    }
+  });
 }
 
 function openSettings(force) {
@@ -553,41 +780,39 @@ $('#set-preset').addEventListener('change', (event) => {
 });
 
 $('#set-save').addEventListener('click', () => {
-  settings = {
-    preset: $('#set-preset').value,
-    baseUrl: $('#set-base').value.trim(),
-    model: $('#set-model').value.trim(),
-    apiKey: $('#set-key').value.trim()
-  };
+  settings = readSettingsForm();
   saveSettings();
   setStatus('unknown');
   openSettings(false);
   toast('تم حفظ إعدادات المساعد.');
 });
 
+// بيجرب السلسلة بالإعدادات اللي على الشاشة (من غير ما يحفظها) ويقولك مين رد
 $('#set-test').addEventListener('click', async () => {
-  const draft = {
-    baseUrl: $('#set-base').value.trim(),
-    model: $('#set-model').value.trim(),
-    apiKey: $('#set-key').value.trim()
-  };
+  const saved = settings;
+  settings = readSettingsForm();
+  const engines = activeEngines();
+  settings = saved;
   const btn = $('#set-test');
+  if (engines.length === 0) {
+    toast('مفيش محرك مفعّل ومظبوط.');
+    return;
+  }
   btn.disabled = true;
   btn.textContent = 'بيجرب…';
-  const res = await api.aiChat({
-    baseUrl: draft.baseUrl,
-    apiKey: draft.apiKey,
-    model: draft.model,
-    messages: [{ role: 'user', content: 'قول كلمة: تمام' }]
-  });
+  const res = api.aiChain
+    ? await api.aiChain({ engines, messages: [{ role: 'user', content: 'قول كلمة: تمام' }] })
+    : { ok: false, code: 'no-bridge' };
   btn.disabled = false;
   btn.textContent = 'اختبر الاتصال';
   if (res && res.ok) {
-    setStatus('ok');
-    toast('تمام، الاتصال شغال ✅');
+    setStatus('ok', ENGINE_LABELS[res.engine] || res.engine);
+    let msg = 'تمام ✅ المحرك اللي رد: ' + (ENGINE_LABELS[res.engine] || res.engine);
+    if (res.attempts && res.attempts.length) msg += ' (بعد ما ' + describeAttempts(res.attempts) + ')';
+    toast(msg);
   } else {
     setStatus('bad');
-    toast(explainError(res || {}));
+    toast(res && res.attempts && res.attempts.length ? 'كلهم وقفوا: ' + describeAttempts(res.attempts) : explainError(res || {}));
   }
 });
 

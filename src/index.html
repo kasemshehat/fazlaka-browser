@@ -144,27 +144,90 @@
         </header>
 
         <div id="ai-settings" class="ai-settings hidden">
-          <label>المزوّد
-            <select id="set-preset">
-              <option value="ollama">Ollama — على جهازك، مجاني بالكامل</option>
-              <option value="groq">Groq — مجاني بمفتاح من موقعهم</option>
-              <option value="custom">مخصص — أي خدمة متوافقة مع OpenAI</option>
+          <label>الوضع
+            <select id="set-mode">
+              <option value="auto">تلقائي: بالترتيب، وأول محرك يشتغل يرد</option>
+              <option value="ollama">Ollama بس</option>
+              <option value="pollinations">Pollinations بس</option>
+              <option value="cloudflare">Cloudflare بس</option>
+              <option value="groq">Groq بس</option>
+              <option value="openrouter">OpenRouter بس</option>
+              <option value="github">GitHub Models بس</option>
+              <option value="custom">الخدمة التانية بس</option>
             </select>
           </label>
-          <label>عنوان الخدمة (Base URL)
-            <input id="set-base" type="text" dir="ltr" autocomplete="off" />
-          </label>
-          <label>اسم الموديل
-            <input id="set-model" type="text" dir="ltr" autocomplete="off" />
-          </label>
-          <label>المفتاح (لو الخدمة بتطلبه)
-            <input id="set-key" type="password" dir="ltr" autocomplete="off" placeholder="اختياري" />
-          </label>
+          <div class="eng-order">
+            <span class="eng-title">ترتيب المحركات (في الوضع التلقائي)</span>
+            <ul id="set-order" class="eng-list"></ul>
+          </div>
+          <details class="eng-box">
+            <summary>Ollama (على جهازك)</summary>
+            <label>اسم الموديل
+              <input id="set-ollama-model" type="text" dir="ltr" autocomplete="off" />
+            </label>
+          </details>
+          <details class="eng-box">
+            <summary>Cloudflare Workers AI (حسابك المجاني)</summary>
+            <label>Account ID
+              <input id="set-cf-account" type="text" dir="ltr" autocomplete="off" />
+            </label>
+            <label>API Token
+              <input id="set-cf-token" type="password" dir="ltr" autocomplete="off" placeholder="Workers AI" />
+            </label>
+            <label>اسم الموديل
+              <input id="set-cf-model" type="text" dir="ltr" autocomplete="off" />
+            </label>
+          </details>
+          <details class="eng-box">
+            <summary>Groq (مجاني بمفتاح من console.groq.com)</summary>
+            <label>المفتاح
+              <input id="set-groq-key" type="password" dir="ltr" autocomplete="off" placeholder="gsk_…" />
+            </label>
+            <label>اسم الموديل
+              <input id="set-groq-model" type="text" dir="ltr" autocomplete="off" />
+            </label>
+          </details>
+          <details class="eng-box">
+            <summary>OpenRouter (موديلات مجانية بمفتاح من openrouter.ai)</summary>
+            <label>المفتاح
+              <input id="set-openrouter-key" type="password" dir="ltr" autocomplete="off" placeholder="sk-or-…" />
+            </label>
+            <label>اسم الموديل
+              <input id="set-openrouter-model" type="text" dir="ltr" autocomplete="off" />
+            </label>
+          </details>
+          <details class="eng-box">
+            <summary>GitHub Models (مجاني بحساب GitHub، توكن بصلاحية models:read)</summary>
+            <label>المفتاح
+              <input id="set-github-key" type="password" dir="ltr" autocomplete="off" placeholder="github_pat_…" />
+            </label>
+            <label>اسم الموديل
+              <input id="set-github-model" type="text" dir="ltr" autocomplete="off" />
+            </label>
+          </details>
+          <details class="eng-box">
+            <summary>خدمة تانية بمفتاحك (Gemini / أي خدمة OpenAI)</summary>
+            <label>المزوّد
+              <select id="set-preset">
+                <option value="gemini">Gemini — بمفتاح جوجل بتاعك</option>
+                <option value="custom">مخصص — أي خدمة متوافقة مع OpenAI</option>
+              </select>
+            </label>
+            <label>عنوان الخدمة (Base URL)
+              <input id="set-base" type="text" dir="ltr" autocomplete="off" />
+            </label>
+            <label>اسم الموديل
+              <input id="set-model" type="text" dir="ltr" autocomplete="off" />
+            </label>
+            <label>المفتاح
+              <input id="set-key" type="password" dir="ltr" autocomplete="off" placeholder="اختياري" />
+            </label>
+          </details>
           <div class="settings-row">
             <button id="set-save" class="primary" type="button">حفظ</button>
             <button id="set-test" class="ghost" type="button">اختبر الاتصال</button>
           </div>
-          <p class="hint">الإعدادات بتتحفظ على جهازك بس، مش بتتبعت لأي حد.</p>
+          <p class="hint">الإعدادات والمفاتيح بتتحفظ على جهازك بس، مش بتتبعت لأي حد غير الخدمة اللي بتختارها.</p>
         </div>
 
         <div id="ai-log" class="ai-log"></div>

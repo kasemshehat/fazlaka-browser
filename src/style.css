@@ -827,3 +827,26 @@ body[data-view="newtab"] #newtab { display: block; }
 .update-link { margin-top: 4px; background: none; border: none; color: #5f7386; font-size: 11px; text-decoration: underline; }
 #newtab .update-link { color: #80868b; }
 .update-link:hover { color: var(--gold); }
+
+/* ---- محركات المساعد المتعددة ---- */
+.eng-title { font-size: 11.5px; color: var(--muted); }
+.eng-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.eng-list li {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 8px; border-radius: 8px;
+  background: var(--card); border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12.5px; color: var(--text);
+}
+.eng-list input[type="checkbox"] { width: 15px; height: 15px; flex: none; }
+.eng-name { flex: 1; }
+.mini {
+  border: 1px solid rgba(255, 255, 255, 0.12); background: transparent; color: var(--muted);
+  border-radius: 6px; width: 24px; height: 22px; font-size: 10px; padding: 0;
+}
+.mini:hover:not(:disabled) { color: #f2dcaa; border-color: rgba(227, 178, 90, 0.5); }
+.mini:disabled { opacity: 0.35; cursor: default; }
+.eng-box { border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 6px 9px; }
+.eng-box summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.eng-box[open] summary { margin-bottom: 8px; color: var(--text); }
+.eng-box label + label { margin-top: 8px; }
+.msg .via { margin-top: 6px; font-size: 10.5px; color: #6f8398; }
