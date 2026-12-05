@@ -1,7 +1,7 @@
 {
   "name": "fazlaka-browser",
   "productName": "فذلكة",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "فذلكة — متصفح مصري مبني على محرك كروم مع مساعد ذكاء اصطناعي (نسخة تجريبية)",
   "main": "main.js",
   "scripts": {

@@ -56,7 +56,6 @@ function createAi(deps) {
   const platform = deps.platform || process.platform;
 
   let secrets = null;
-  const sessionConsent = new Set();
   let persistedConsent = null;
 
   const keysFile = () => path.join(app.getPath('userData'), 'ai-keys.bin');
@@ -124,14 +123,28 @@ function createAi(deps) {
     } catch (err) { /* ignore */ }
   }
 
-  function consentKey(id, cfg) {
-    return id === 'custom' ? 'custom:' + hostOf(cfg.baseUrl) : id;
+  // مفتاح الموافقة الدايمة: كل خدمة ليها موافقة للمحادثة (chat) وموافقة منفصلة لمحتوى الصفحة (page).
+  // موافقة الصفحة بتغطي المحادثة كمان، لكن موافقة المحادثة مبتغطيش الصفحة.
+  function consentKey(kind, id, cfg) {
+    return kind + ':' + (id === 'custom' ? 'custom:' + hostOf(cfg.baseUrl) : id);
   }
 
-  // نافذة موافقة من النظام. بترجّع true لو المستخدم وافق على الإرسال.
+  function includesPage(messages, meta) {
+    const m = meta && typeof meta === 'object' ? meta : {};
+    if (Number(m.pageChars) > 0) return true;
+    if (messages.some((x) => x && x.page === true)) return true;
+    // أي رسالة نظام زيادة عن الأولى بتتعامل كإنها محتوى صفحة (احتياط)
+    return messages.filter((x) => x && x.role === 'system').length > 1;
+  }
+
+  // نافذة موافقة من النظام لإرسال واحد. "المرة دي بس" بتسمح بالإرسال ده بس ومبتتخزنش في أي مكان.
+  // بترجّع true لو المستخدم وافق على الإرسال ده.
   async function ensureConsent(id, cfg, messages, meta) {
-    const key = consentKey(id, cfg);
-    if (sessionConsent.has(key) || loadConsent()[key]) return true;
+    const page = includesPage(messages, meta);
+    const store = loadConsent();
+    const chatKey = consentKey('chat', id, cfg);
+    const pageKey = consentKey('page', id, cfg);
+    if (page ? store[pageKey] : (store[chatKey] || store[pageKey])) return true;
     const win = getWindow && getWindow();
     if (!win) return false;
     const m = meta && typeof meta === 'object' ? meta : {};
@@ -143,8 +156,8 @@ function createAi(deps) {
     lines.push('');
     lines.push('البيانات اللي هتتبعت:');
     lines.push('• سؤالك');
-    if (m.pageChars > 0) {
-      lines.push('• محتوى الصفحة المفتوحة: العنوان واللينك (' + cleanStr(m.pageUrl, 110) + ') ونص بطول ' + Number(m.pageChars) + ' حرف');
+    if (page) {
+      lines.push('• محتوى الصفحة المفتوحة: العنوان واللينك (' + cleanStr(m.pageUrl, 110) + ') ونص بطول ' + Number(m.pageChars || 0) + ' حرف');
     }
     if (m.historyCount > 1) lines.push('• آخر ' + Number(m.historyCount) + ' رسايل من المحادثة');
     lines.push('• الإجمالي: حوالي ' + chars + ' حرف في ' + messages.length + ' رسالة');
@@ -152,17 +165,21 @@ function createAi(deps) {
     lines.push('مفيش حاجة اتبعتت لحد دلوقتي. لو رفضت مش هيتبعت أي حاجة لأي خدمة.');
     const res = await dialog.showMessageBox(win, {
       type: 'question',
-      title: 'فذلكة: إرسال لخدمة أونلاين؟',
-      message: 'هتبعت محتوى لخدمة أونلاين: ' + label,
+      title: page ? 'فذلكة: إرسال محتوى الصفحة لخدمة أونلاين؟' : 'فذلكة: إرسال لخدمة أونلاين؟',
+      message: (page ? 'هتبعت محتوى الصفحة المفتوحة لخدمة أونلاين: ' : 'هتبعت محتوى لخدمة أونلاين: ') + label,
       detail: lines.join('\n'),
-      buttons: ['إرسال المرة دي بس', 'إرسال، وافتكر موافقتي لـ ' + label, 'إلغاء'],
+      buttons: [
+        'إرسال المرة دي بس',
+        page ? 'إرسال، وافتكر موافقتي على محتوى الصفحات لـ ' + label : 'إرسال، وافتكر موافقتي على المحادثة لـ ' + label,
+        'إلغاء'
+      ],
       defaultId: 2,
       cancelId: 2,
       noLink: true
     });
-    if (res.response === 0) { sessionConsent.add(key); return true; }
+    if (res.response === 0) return true;
     if (res.response === 1) {
-      loadConsent()[key] = true;
+      store[page ? pageKey : chatKey] = true;
       saveConsent();
       return true;
     }
@@ -182,6 +199,8 @@ function createAi(deps) {
     } catch (err) {
       return { ok: false, code: 'bad-base-url' };
     }
+    // بنبعت role/content بس (من غير أي علامات داخلية)
+    messages = messages.map((x) => ({ role: String((x && x.role) || 'user'), content: String((x && x.content) || '') }));
     let messagesJson;
     try { messagesJson = JSON.stringify(messages); } catch (err) { return { ok: false, code: 'no-messages' }; }
     if (messagesJson.length > 200000) return { ok: false, code: 'too-large' };
@@ -201,8 +220,13 @@ function createAi(deps) {
           temperature: typeof temperature === 'number' ? temperature : 0.4,
           stream: false
         }),
+        // مبنتبعش أي تحويل (redirect): ده كان ممكن يودّي المحتوى أو المفتاح لجهة المستخدم موافقش عليها
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs)
       });
+      if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+        return { ok: false, code: 'redirect' };
+      }
       const raw = await res.text();
       if (!res.ok) return { ok: false, code: 'http-' + res.status, error: raw.slice(0, 600) };
       let data;
@@ -232,7 +256,11 @@ function createAi(deps) {
     }
     if (id === 'custom') {
       const baseUrl = cleanStr(raw.baseUrl, 300);
-      const local = isLoopbackHost(hostOf(baseUrl));
+      let u;
+      try { u = new URL(baseUrl); } catch (err) { return { id, skip: 'bad-base-url' }; }
+      const local = isLoopbackHost(u.hostname);
+      if (u.username || u.password) return { id, skip: 'bad-base-url' };
+      if (u.protocol !== 'https:' && !(local && u.protocol === 'http:')) return { id, skip: 'insecure-url' };
       return { id, baseUrl, model, apiKey: keys.custom || '', timeoutMs: 90000, local };
     }
     return { id, skip: 'unknown-engine' };
@@ -300,7 +328,6 @@ function createAi(deps) {
       const keys = loadSecrets();
       if (p.clearAll === true) {
         for (const id of Object.keys(keys)) delete keys[id];
-        sessionConsent.clear();
         persistedConsent = {};
         saveConsent();
       } else {
