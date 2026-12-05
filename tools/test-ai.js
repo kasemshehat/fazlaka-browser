@@ -22,7 +22,7 @@ function setup({ dialogAnswers = [], fetchImpl, encrypt = true, dir } = {}) {
   const handlers = {};
   const win = { webContents: {} };
   const fakeFetch = async (url, opts) => {
-    calls.push({ url, auth: opts && opts.headers && opts.headers.Authorization, order: calls.length + dialogs.length });
+    calls.push({ url, redirect: opts && opts.redirect, body: opts && opts.body, auth: opts && opts.headers && opts.headers.Authorization, order: calls.length + dialogs.length });
     return fetchImpl(url, opts);
   };
   const safeStorage = {
@@ -157,6 +157,86 @@ t('requests from anything but the app window are refused', async () => {
   const s = setup({ fetchImpl: async () => ok('x') });
   const r = await s.handlers['fazlaka:ai-chain']({ sender: {} }, { engines: engines('ollama'), messages });
   assert.equal(r.code, 'forbidden'); assert.equal(s.calls.length, 0);
+});
+
+const chatOnly = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'سؤال عادي' }];
+const chatMeta = { pageChars: 0, historyCount: 1 };
+const pageMsgs = [{ role: 'system', content: 'sys' }, { role: 'system', page: true, content: 'اللينك: ' + PRIVATE_URL + ' ' + PRIVATE_TEXT }, { role: 'user', content: 'لخّص' }];
+const downThenOk = async (u) => (isLocalUrl(u) ? Promise.reject(new Error('down')) : ok('تمام'));
+const remoteCount = (s) => s.calls.filter((c) => !isLocalUrl(c.url)).length;
+
+t('two sends: "once" is truly once (second send asks again, no session grant)', async () => {
+  const s = setup({ dialogAnswers: [0, 2], fetchImpl: downThenOk });
+  const e = engines('pollinations');
+  const r1 = await s.ai.runChain({ engines: e, messages: chatOnly, meta: chatMeta });
+  assert.equal(r1.ok, true); assert.equal(s.dialogs.length, 1); assert.equal(remoteCount(s), 1);
+  const r2 = await s.ai.runChain({ engines: e, messages: chatOnly, meta: chatMeta });
+  assert.equal(s.dialogs.length, 2, 'asked again');
+  assert.equal(r2.code, 'declined'); assert.equal(remoteCount(s), 1, 'second send never left the machine');
+  assert.equal(fs.existsSync(path.join(s.userData, 'ai-consent.json')), false, 'once is not persisted');
+});
+
+t('two sends: chat consent remembered, but page content asks separately every time unless page-remembered', async () => {
+  const s = setup({ dialogAnswers: [1, 0, 2, 1], fetchImpl: downThenOk });
+  const e = engines('pollinations');
+  // 1) chat only: remember chat consent
+  let r = await s.ai.runChain({ engines: e, messages: chatOnly, meta: chatMeta });
+  assert.equal(r.ok, true); assert.equal(s.dialogs.length, 1);
+  // 2) chat only again: remembered, no dialog
+  r = await s.ai.runChain({ engines: e, messages: chatOnly, meta: chatMeta });
+  assert.equal(r.ok, true); assert.equal(s.dialogs.length, 1);
+  // 3) with page: must ask, and the dialog shows the page URL (answer: once)
+  r = await s.ai.runChain({ engines: e, messages: pageMsgs, meta });
+  assert.equal(r.ok, true); assert.equal(s.dialogs.length, 2);
+  assert.ok(s.dialogs[1].detail.includes('bank.example'));
+  assert.ok(s.dialogs[1].message.includes('الصفحة'));
+  // 4) with page again: asks again (once was once); answer cancel -> nothing sent
+  const before = remoteCount(s);
+  r = await s.ai.runChain({ engines: e, messages: pageMsgs, meta });
+  assert.equal(s.dialogs.length, 3); assert.equal(r.code, 'declined'); assert.equal(remoteCount(s), before);
+  // 5) with page, remember page consent
+  r = await s.ai.runChain({ engines: e, messages: pageMsgs, meta });
+  assert.equal(r.ok, true); assert.equal(s.dialogs.length, 4);
+  // 6) with page again: now remembered for pages
+  r = await s.ai.runChain({ engines: e, messages: pageMsgs, meta });
+  assert.equal(r.ok, true); assert.equal(s.dialogs.length, 4);
+});
+
+t('page message is detected even if the UI under-reports meta', async () => {
+  const s = setup({ dialogAnswers: [2], fetchImpl: downThenOk });
+  const sneaky = [{ role: 'system', content: 'sys' }, { role: 'system', content: 'page text ' + PRIVATE_TEXT }, { role: 'user', content: 'x' }];
+  await s.handlers['fazlaka:ai-chain']({ sender: s.win.webContents }, { engines: engines('pollinations'), messages: sneaky, meta: { pageChars: 0 } });
+  assert.ok(s.dialogs[0].message.includes('الصفحة'));
+});
+
+t('page flag and internal fields are not sent to the provider', async () => {
+  const s = setup({ dialogAnswers: [0], fetchImpl: downThenOk });
+  await s.ai.runChain({ engines: engines('pollinations'), messages: pageMsgs, meta });
+  const body = JSON.parse(s.calls.find((c) => !isLocalUrl(c.url)).body);
+  assert.equal(body.messages.some((m) => 'page' in m), false);
+});
+
+t('custom endpoint: https required unless loopback; nothing is sent to http remote', async () => {
+  const s = setup({ dialogAnswers: [0], fetchImpl: async () => ok('x') });
+  const bad = [{ id: 'custom', model: 'm', baseUrl: 'http://api.example.com/v1' }];
+  const r = await s.ai.runChain({ engines: bad, messages: chatOnly, meta: chatMeta });
+  assert.equal(r.code, 'all-failed'); assert.equal(r.attempts[0].code, 'insecure-url');
+  assert.equal(s.calls.length, 0); assert.equal(s.dialogs.length, 0);
+  const creds = [{ id: 'custom', model: 'm', baseUrl: 'https://user:pw@api.example.com/v1' }];
+  const r2 = await s.ai.runChain({ engines: creds, messages: chatOnly, meta: chatMeta });
+  assert.equal(r2.attempts[0].code, 'bad-base-url'); assert.equal(s.calls.length, 0);
+  const loop = [{ id: 'custom', model: 'm', baseUrl: 'http://127.0.0.1:1234/v1' }];
+  const r3 = await s.ai.runChain({ engines: loop, messages: chatOnly, meta: chatMeta });
+  assert.equal(r3.ok, true); assert.equal(s.dialogs.length, 0, 'loopback needs no consent');
+});
+
+t('redirects are never followed: manual mode, 3xx is a failure and stops at the boundary', async () => {
+  const s = setup({ dialogAnswers: [0, 0], fetchImpl: async (u) => (isLocalUrl(u) ? { ok: false, status: 307, text: async () => '' } : { ok: false, status: 302, text: async () => '' }) });
+  const r = await s.ai.runChain({ engines: engines('ollama', 'pollinations'), messages: chatOnly, meta: chatMeta });
+  assert.equal(r.code, 'all-failed');
+  assert.deepEqual(r.attempts.map((a) => a.code), ['redirect', 'redirect']);
+  assert.ok(s.calls.every((c) => c.redirect === 'manual'), 'every request uses redirect: manual');
+  assert.equal(s.calls.length, 2, 'no follow-up request to a redirect target');
 });
 
 (async () => {
