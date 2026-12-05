@@ -615,6 +615,9 @@ function attemptReason(code) {
   if (code === 'no-key') return 'مفيش مفتاح';
   if (code === 'not-configured') return 'مش مظبوط';
   if (code === 'declined') return 'اتلغى منك';
+  if (code === 'insecure-url') return 'العنوان مش HTTPS';
+  if (code === 'bad-base-url') return 'عنوان غلط';
+  if (code === 'redirect') return 'حوّل لعنوان تاني (اترفض)';
   if (/^http-5/.test(code || '')) return 'الخدمة واقعة';
   return 'فشل';
 }
@@ -706,6 +709,7 @@ async function ask(userText, opts) {
   if (page && page.text) {
     messages.push({
       role: 'system',
+      page: true,
       content: 'محتوى الصفحة المفتوحة دلوقتي:\nالعنوان: ' + page.title +
         '\nاللينك: ' + page.url + '\nالنص:\n' + page.text
     });
