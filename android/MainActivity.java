@@ -455,6 +455,28 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void saveAsPdf() {
+        if (web == null || web.getUrl() == null || !web.getUrl().startsWith("http")) {
+            toast("مفيش صفحه تتحفظ");
+            return;
+        }
+        try {
+            android.print.PrintManager pm = (android.print.PrintManager) getSystemService(PRINT_SERVICE);
+            if (pm == null) {
+                toast("الطباعة مش متاحة على الموبايل ده");
+                return;
+            }
+            String name = web.getTitle();
+            if (name == null || name.length() == 0) name = "فذلكة";
+            if (name.length() > 40) name = name.substring(0, 40);
+            android.print.PrintDocumentAdapter adapter = web.createPrintDocumentAdapter(name);
+            pm.print(name, adapter, new android.print.PrintAttributes.Builder().build());
+            toast("اختار \"حفظ كـ PDF\" من نافذة الطباعة");
+        } catch (Throwable t) {
+            toast("مقدرتش أجهز ملف PDF");
+        }
+    }
+
     private void findInPage() {
         final EditText input = new EditText(this);
         input.setHint("اكتب كلمة تدوّر عليها");
@@ -1049,6 +1071,7 @@ public class MainActivity extends Activity {
                 "وضع العرض (غامق/فاتح)",
                 "صور كاملة للصفحه",
                 "احفظ الصفحه",
+                "حفظ الصفحه PDF",
                 "الرئيسية",
                 "أرقام التطبيق",
                 "محرك البحث",
@@ -1069,10 +1092,11 @@ public class MainActivity extends Activity {
                         else if (which == 7) chooseTheme();
                         else if (which == 8) loadFullImages();
                         else if (which == 9) savePage();
-                        else if (which == 10) loadHome();
-                        else if (which == 11) showNumbers();
-                        else if (which == 12) chooseSearchEngine();
-                        else if (which == 13) startListening();
+                        else if (which == 10) saveAsPdf();
+                        else if (which == 11) loadHome();
+                        else if (which == 12) showNumbers();
+                        else if (which == 13) chooseSearchEngine();
+                        else if (which == 14) startListening();
                         else askTypedCommand();
                     }
                 })
@@ -2234,4 +2258,4 @@ class Summarizer {
         }
         return out.toString().trim();
     }
-    }
+                        }
