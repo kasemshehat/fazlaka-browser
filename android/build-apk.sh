@@ -60,14 +60,25 @@ echo "== zipalign"
 "$BT/zipalign" -f 4 "$OUT/app-unsigned.apk" "$OUT/app-aligned.apk"
 
 echo "== sign"
-KS="$OUT/fazlaka-test.jks"
-if [ ! -f "$KS" ]; then
-  keytool -genkeypair -keystore "$KS" -storepass fazlaka -keypass fazlaka \
-    -alias fazlaka -keyalg RSA -keysize 2048 -validity 10000 \
-    -dname "CN=Fazlaka Browser, O=Pixel Nile, C=EG" >/dev/null 2>&1
+if [ -n "${ANDROID_KEYSTORE_B64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASS:-}" ]; then
+  echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$OUT/release.jks"
+  KS="$OUT/release.jks"
+  KS_PASS="$ANDROID_KEYSTORE_PASS"
+  KEY_ALIAS="${ANDROID_KEY_ALIAS:-fazlaka}"
+  echo "signing with the repository keystore (alias $KEY_ALIAS)"
+else
+  KS="$OUT/fazlaka-test.jks"
+  KS_PASS="fazlaka"
+  KEY_ALIAS="fazlaka"
+  if [ ! -f "$KS" ]; then
+    keytool -genkeypair -keystore "$KS" -storepass "$KS_PASS" -keypass "$KS_PASS" \
+      -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
+      -dname "CN=Fazlaka Browser, O=Pixel Nile, C=EG" >/dev/null 2>&1
+  fi
+  echo "signing with a throwaway local key (repository secrets not set)"
 fi
 "$BT/apksigner" sign \
-  --ks "$KS" --ks-pass pass:fazlaka --key-pass pass:fazlaka \
+  --ks "$KS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --ks-key-alias "$KEY_ALIAS" \
   --out "$OUT/fazlaka-browser-android.apk" \
   "$OUT/app-aligned.apk"
 "$BT/apksigner" verify --print-certs "$OUT/fazlaka-browser-android.apk" | head -4
