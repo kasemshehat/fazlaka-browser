@@ -24,6 +24,14 @@ OUT=build
 rm -rf "$OUT"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
+echo "== icons"
+if [ -f icon_launcher.b64 ] && [ -f icon_foreground.b64 ]; then
+  mkdir -p res/mipmap-nodpi res/drawable-nodpi
+  base64 -d icon_launcher.b64 > res/mipmap-nodpi/ic_launcher.png
+  base64 -d icon_foreground.b64 > res/drawable-nodpi/ic_launcher_fg.png
+  ls -la res/mipmap-nodpi res/drawable-nodpi
+fi
+
 echo "== aapt2 compile/link"
 "$BT/aapt2" compile --dir res -o "$OUT/res.zip"
 "$BT/aapt2" link \
