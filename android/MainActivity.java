@@ -455,6 +455,35 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void capturePage() {
+        try {
+            int w = web.getWidth();
+            int h = web.getHeight();
+            if (w <= 0 || h <= 0) {
+                toast("الصفحه لسه بتحمّل");
+                return;
+            }
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(bmp);
+            web.draw(canvas);
+            String name = "fazlaka-" + System.currentTimeMillis();
+            String saved = android.provider.MediaStore.Images.Media.insertImage(getContentResolver(), bmp, name, "فذلكة");
+            if (saved == null) {
+                toast("مقدرتش أحفظ الصورة");
+                return;
+            }
+            android.net.Uri uri = android.net.Uri.parse(saved);
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("image/png");
+            i.putExtra(Intent.EXTRA_STREAM, uri);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(i, "مشاركة الصورة"));
+            toast("اتحفظت فى الصور واتجهزت للمشاركة");
+        } catch (Throwable t) {
+            toast("مقدرتش أخد صورة من الصفحه");
+        }
+    }
+
     private void saveAsPdf() {
         if (web == null || web.getUrl() == null || !web.getUrl().startsWith("http")) {
             toast("مفيش صفحه تتحفظ");
@@ -1072,6 +1101,7 @@ public class MainActivity extends Activity {
                 "صور كاملة للصفحه",
                 "احفظ الصفحه",
                 "حفظ الصفحه PDF",
+                "صورة من الصفحه",
                 "الرئيسية",
                 "أرقام التطبيق",
                 "محرك البحث",
@@ -1093,10 +1123,11 @@ public class MainActivity extends Activity {
                         else if (which == 8) loadFullImages();
                         else if (which == 9) savePage();
                         else if (which == 10) saveAsPdf();
-                        else if (which == 11) loadHome();
-                        else if (which == 12) showNumbers();
-                        else if (which == 13) chooseSearchEngine();
-                        else if (which == 14) startListening();
+                        else if (which == 11) capturePage();
+                        else if (which == 12) loadHome();
+                        else if (which == 13) showNumbers();
+                        else if (which == 14) chooseSearchEngine();
+                        else if (which == 15) startListening();
                         else askTypedCommand();
                     }
                 })
@@ -2258,4 +2289,4 @@ class Summarizer {
         }
         return out.toString().trim();
     }
-                        }
+    }
