@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Builds the Fazlaka Browser Android APK with the Android SDK command-line tools only.
+# No Gradle, no third-party dependencies.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then
+  echo "ANDROID_HOME/ANDROID_SDK_ROOT is not set or does not exist" >&2
+  exit 1
+fi
+
+BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
+PLAT="$(ls -d "$SDK"/platforms/android-* 2>/dev/null | sort -V | tail -1)"
+if [ -z "$BT" ] || [ -z "$PLAT" ]; then
+  echo "No build-tools or platform found under $SDK" >&2
+  exit 1
+fi
+ANDROID_JAR="$PLAT/android.jar"
+echo "build-tools: $BT"
+echo "platform:    $PLAT"
+
+OUT=build
+rm -rf "$OUT"
+mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
+
+echo "== aapt2 compile/link"
+"$BT/aapt2" compile --dir res -o "$OUT/res.zip"
+"$BT/aapt2" link \
+  -o "$OUT/base.apk" \
+  -I "$ANDROID_JAR" \
+  --manifest AndroidManifest.xml \
+  -R "$OUT/res.zip" \
+  --java "$OUT/gen" \
+  --auto-add-overlay \
+  --min-sdk-version 24 \
+  --target-sdk-version 35
+
+echo "== javac"
+javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
+  -bootclasspath "$ANDROID_JAR" \
+  -d "$OUT/classes" \
+  $(find "$OUT/gen" -name '*.java') \
+  MainActivity.java
+
+echo "== d8"
+find "$OUT/classes" -name '*.class' > "$OUT/classes.txt"
+"$BT/d8" --lib "$ANDROID_JAR" --min-api 24 --output "$OUT/dex" $(cat "$OUT/classes.txt")
+
+echo "== package"
+python3 - "$OUT" <<'PY'
+import sys, zipfile, shutil
+out = sys.argv[1]
+shutil.copyfile(out + '/base.apk', out + '/app-unsigned.apk')
+with zipfile.ZipFile(out + '/app-unsigned.apk', 'a', zipfile.ZIP_DEFLATED) as z:
+    z.write(out + '/dex/classes.dex', 'classes.dex')
+PY
+
+echo "== zipalign"
+"$BT/zipalign" -f 4 "$OUT/app-unsigned.apk" "$OUT/app-aligned.apk"
+
+echo "== sign"
+KS="$OUT/fazlaka-test.jks"
+if [ ! -f "$KS" ]; then
+  keytool -genkeypair -keystore "$KS" -storepass fazlaka -keypass fazlaka \
+    -alias fazlaka -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=Fazlaka Browser, O=Pixel Nile, C=EG" >/dev/null 2>&1
+fi
+"$BT/apksigner" sign \
+  --ks "$KS" --ks-pass pass:fazlaka --key-pass pass:fazlaka \
+  --out "$OUT/fazlaka-browser-android.apk" \
+  "$OUT/app-aligned.apk"
+"$BT/apksigner" verify --print-certs "$OUT/fazlaka-browser-android.apk" | head -4
+
+echo "== done"
+ls -la "$OUT/fazlaka-browser-android.apk"
