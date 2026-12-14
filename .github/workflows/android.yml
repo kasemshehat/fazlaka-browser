@@ -1,0 +1,57 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Check Android SDK
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "sdk=$SDK"
+          ls "$SDK"
+          if [ -d "$SDK/cmdline-tools/latest/bin" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null || true
+          fi
+          ls "$SDK/platforms" "$SDK/build-tools"
+
+      - name: Build APK
+        run: bash android/build-apk.sh
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: "فذلكة للأندرويد — آخر نسخة"
+          body: |
+            نسخة أندرويد من متصفح فذلكة (0.1.0).
+
+            - توفير النت: الصور موقوفة لحد ما تضغط "صور"
+            - ملخص عربي للصفحة + سماعه بصوت
+            - أوامر صوتية بالمصري (افتح / ابحث عن)
+            - حفظ الصفحات للقراءة من غير نت
+
+            التثبيت: نزّل الملف من تحت، واضغط عليه، واسمح بالتثبيت من مصدر غير معروف.
+          files: android/build/fazlaka-browser-android.apk
+          fail_on_unmatched_files: true
