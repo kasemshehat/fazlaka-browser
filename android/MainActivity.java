@@ -142,6 +142,9 @@ public class MainActivity extends Activity {
     private String pageHost = "";
     private String readerUrl = "";
     private String searchEngine = "fazlaka";
+    private static final String AI_URL = "https://fazlaka-browser-ai.kasemshehata90.workers.dev/";
+    private static final String AI_TOKEN = "fnwIwI9VFAARTMar8euh3I_rw_UFM3KN";
+    private AlertDialog aiThinking;
 
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private long appStartMs = 0;
@@ -1606,9 +1609,11 @@ public class MainActivity extends Activity {
 
     private void openAssistant() {
         String[] items = new String[]{
-                "لخّص الصفحه",
-                "اسمع الصفحه",
+                "اشرحلى بالعامية",
+                "اسمع ملخص صوتى",
                 "اسأل عن الصفحه",
+                "ملخص سريع من غير نت",
+                "اسمع الصفحه",
                 "أمر بالصوت",
                 "أمر بالكتابة"
         };
@@ -1616,10 +1621,12 @@ public class MainActivity extends Activity {
                 .setTitle("مساعد فذلكة")
                 .setItems(items, new android.content.DialogInterface.OnClickListener() {
                     public void onClick(android.content.DialogInterface d, int which) {
-                        if (which == 0) summarize();
-                        else if (which == 1) readPageAloud();
-                        else if (which == 2) askFlow();
-                        else if (which == 3) startListening();
+                        if (which == 0) aiExplain(false);
+                        else if (which == 1) aiExplain(true);
+                        else if (which == 2) aiAskFlow();
+                        else if (which == 3) summarize();
+                        else if (which == 4) readPageAloud();
+                        else if (which == 5) startListening();
                         else askTypedCommand();
                     }
                 })
@@ -1646,6 +1653,203 @@ public class MainActivity extends Activity {
                 askAboutPage();
             }
         });
+    }
+
+    // ---------- assistant (remote model) ----------
+
+    private void aiExplain(final boolean speakIt) {
+        aiWithText("summarize", "", speakIt);
+    }
+
+    private void aiAskFlow() {
+        final EditText input = new EditText(this);
+        input.setHint("اسأل أى حاجة عن الصفحه");
+        input.setTextSize(15);
+        new AlertDialog.Builder(this)
+                .setTitle("اسأل عن الصفحه")
+                .setView(input)
+                .setPositiveButton("اسأل", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        String q = input.getText().toString().trim();
+                        if (q.length() > 0) aiWithText("ask", q, false);
+                    }
+                })
+                .setNegativeButton("إلغاء", null)
+                .show();
+    }
+
+    private void aiWithText(final String mode, final String question, final boolean speakIt) {
+        if (!prefs.getBoolean("ai_notice", false)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("مساعد فذلكة")
+                    .setMessage("عشان المساعد يجاوبك، بيبعت نص الصفحه اللى انت فيها لخدمة الذكاء الاصطناعى على النت. "
+                            + "متبعتش صفحات فيها حاجة عايزها تفضل على الموبايل.")
+                    .setPositiveButton("موافق", new android.content.DialogInterface.OnClickListener() {
+                        public void onClick(android.content.DialogInterface d, int w) {
+                            prefs.edit().putBoolean("ai_notice", true).apply();
+                            aiWithText(mode, question, speakIt);
+                        }
+                    })
+                    .setNegativeButton("إلغاء", null)
+                    .show();
+            return;
+        }
+        toast("بجهّز الصفحه...");
+        web.evaluateJavascript(EXTRACT_JS, new android.webkit.ValueCallback<String>() {
+            public void onReceiveValue(String val) {
+                String text = "";
+                try {
+                    String raw = new JSONArray("[" + val + "]").getString(0);
+                    JSONObject o = new JSONObject(raw);
+                    text = o.optString("text", "");
+                    pageTitle = o.optString("title", "");
+                } catch (Exception e) {
+                    text = "";
+                }
+                pageText = text;
+                String page = text == null ? "" : text.trim();
+                if (page.length() > 12000) page = page.substring(0, 12000);
+                if (page.length() < 40) {
+                    toast("الصفحة فيها نص قليل");
+                    return;
+                }
+                aiCallAndShow(mode, question, page, speakIt);
+            }
+        });
+    }
+
+    private void showAiThinking() {
+        try {
+            AlertDialog.Builder b = new AlertDialog.Builder(this);
+            b.setMessage("بيفكر...");
+            b.setCancelable(false);
+            aiThinking = b.create();
+            aiThinking.show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void hideAiThinking() {
+        try {
+            if (aiThinking != null && aiThinking.isShowing()) aiThinking.dismiss();
+        } catch (Throwable ignored) {
+        }
+        aiThinking = null;
+    }
+
+    private void aiCallAndShow(final String mode, final String question, final String page, final boolean speakIt) {
+        showAiThinking();
+        new Thread(new Runnable() {
+            public void run() {
+                final String[] res = aiCall(mode, question, page);
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        hideAiThinking();
+                        if (res[0] == null) {
+                            toast(res[1]);
+                            if ("summarize".equals(mode)) {
+                                String local = Summarizer.summarize(page, pageTitle, 4);
+                                showTextDialog("ملخص سريع (من غير نت)", local, true);
+                            }
+                            return;
+                        }
+                        if (speakIt) speak(res[0]);
+                        showAiAnswer(res[0]);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void showAiAnswer(String answer) {
+        String clean = answer.replace("**", "");
+        showTextDialog("مساعد فذلكة", clean, false);
+    }
+
+    private boolean hasArabic(String s) {
+        if (s == null) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= 0x0600 && c <= 0x06FF) return true;
+        }
+        return false;
+    }
+
+    private String readAllText(InputStream in) {
+        if (in == null) return "";
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            in.close();
+            return new String(out.toByteArray(), "UTF-8");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private String[] aiCall(String mode, String question, String page) {
+        String lastErr = "مساعد فذلكة مش متاح دلوقتى";
+        for (int attempt = 0; attempt < 2; attempt++) {
+            HttpURLConnection c = null;
+            try {
+                JSONObject body = new JSONObject();
+                body.put("mode", mode == null ? "ask" : mode);
+                String q = question == null ? "" : question;
+                if (q.length() > 2000) q = q.substring(0, 2000);
+                body.put("q", q);
+                if (page != null && page.length() > 0) body.put("page_text", page);
+                URL u = new URL(AI_URL);
+                c = (HttpURLConnection) u.openConnection();
+                c.setRequestMethod("POST");
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(70000);
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                c.setRequestProperty("x-app-token", AI_TOKEN);
+                java.io.OutputStream os = c.getOutputStream();
+                os.write(body.toString().getBytes("UTF-8"));
+                os.close();
+                int code = c.getResponseCode();
+                InputStream in = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
+                String resp = readAllText(in);
+                if (code >= 200 && code < 300) {
+                    JSONObject o = new JSONObject(resp);
+                    String ans = o.optString("answer", "");
+                    if (ans.trim().length() > 0) return new String[]{ans.trim(), null};
+                    lastErr = "مساعد فذلكة رجع رد فاضى، جرّب تانى";
+                } else {
+                    String ar = null;
+                    try {
+                        JSONObject o = new JSONObject(resp);
+                        String[] keys = new String[]{"message", "msg", "ar", "arabic", "error_message"};
+                        for (int k = 0; k < keys.length; k++) {
+                            String v = o.optString(keys[k], "");
+                            if (v.length() > 0 && hasArabic(v)) {
+                                ar = v;
+                                break;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    if (ar != null) return new String[]{null, ar};
+                    if (code == 401) return new String[]{null, "مفتاح المساعد مش مضبوط"};
+                    if (code == 429) return new String[]{null, "المساعد وصل حده النهاردة، جرّب تانى بكره"};
+                    if (code == 400) return new String[]{null, "الطلب مش مفهوم، جرّب تانى"};
+                    if (attempt == 0 && code >= 500) {
+                        lastErr = "مساعد فذلكة مش متاح دلوقتى";
+                        continue;
+                    }
+                    return new String[]{null, "مساعد فذلكة مش متاح دلوقتى"};
+                }
+            } catch (Throwable t) {
+                lastErr = "مساعد فذلكة مش متاح دلوقتى، اتأكد من النت";
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+        return new String[]{null, lastErr};
     }
 
     // ---------- reader mode ----------
@@ -2289,4 +2493,4 @@ class Summarizer {
         }
         return out.toString().trim();
     }
-    }
+}
