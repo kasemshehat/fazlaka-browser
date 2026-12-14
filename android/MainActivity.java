@@ -113,9 +113,16 @@ public class MainActivity extends Activity {
     };
 
     private WebView web;
+    private LinearLayout holder;
+    private final ArrayList<Object[]> tabs = new ArrayList<Object[]>();
+    private int currentTab = -1;
+    private String theme = "auto";
+    private LinearLayout headerBar;
+    private LinearLayout chipBar;
     private EditText urlBar;
     private TextView status;
     private Button saverBtn;
+    private Button tabBtn;
     private LinearLayout root;
     private LinearLayout riskBanner;
     private TextView riskText;
@@ -152,12 +159,13 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("fazlaka", MODE_PRIVATE);
         dataSaver = prefs.getBoolean("data_saver", true);
         searchEngine = prefs.getString("search_engine", "fazlaka");
+        theme = prefs.getString("theme", "auto");
         initDataCounter();
         setContentView(buildUi());
-        setupWeb();
         setupTts();
-        loadHome();
+        addTab(null);
         updateSaverBtn();
+        applyTheme();
     }
 
     private int dp(int v) {
@@ -268,6 +276,17 @@ public class MainActivity extends Activity {
         });
         bar.addView(savedChip, wrap());
 
+        tabBtn = chip("1");
+        tabBtn.setTextSize(13);
+        tabBtn.setContentDescription("التبويبات");
+        tabBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showTabs(); }
+        });
+        tabBtn.setOnLongClickListener(new View.OnLongClickListener() {
+            public boolean onLongClick(View v) { addTab(null); return true; }
+        });
+        bar.addView(tabBtn, wrap());
+
         Button moreChip = chip("\u22ee");
         moreChip.setTextSize(18);
         moreChip.setContentDescription("المزيد");
@@ -284,12 +303,11 @@ public class MainActivity extends Activity {
         status.setBackgroundColor(Color.parseColor("#0A1633"));
         root.addView(status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout holder = new LinearLayout(this);
+        holder = new LinearLayout(this);
         holder.setOrientation(LinearLayout.VERTICAL);
         root.addView(holder, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        web = new WebView(this);
-        holder.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        headerBar = header;
+        chipBar = bar;
 
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
@@ -332,6 +350,221 @@ public class MainActivity extends Activity {
         lp.setMargins(0, 0, dp(6), 0);
         b.setLayoutParams(lp);
         return b;
+    }
+
+    // ---------- bookmarks, history, find, share, theme ----------
+
+    private void rememberVisit(String url, String title) {
+        try {
+            if (url == null || !url.startsWith("http")) return;
+            if (url.startsWith("https://fazlaka.home") || url.startsWith("https://fazlaka.search")) return;
+            int idx = indexOfTab(web);
+            if (idx >= 0) tabs.get(idx)[2] = url;
+            String line = System.currentTimeMillis() + "||" + (title == null ? "" : title.replace("|", " ")) + "||" + url;
+            String old = prefs.getString("history", "");
+            StringBuilder sb = new StringBuilder(line);
+            int count = 1;
+            if (old.length() > 0) {
+                String[] rows = old.split("\\n");
+                for (String r : rows) {
+                    if (count >= 200) break;
+                    if (r.contains("||" + url) || r.equals(line)) continue;
+                    sb.append("\n").append(r);
+                    count++;
+                }
+            }
+            prefs.edit().putString("history", sb.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void addBookmark() {
+        String url = web == null ? null : web.getUrl();
+        if (url == null || !url.startsWith("http")) {
+            toast("الصفحه دى مش هينفع تتحفظ فى الإشارات");
+            return;
+        }
+        String title = web.getTitle();
+        if (title == null || title.length() == 0) title = url;
+        String line = title.replace("|", " ") + "||" + url;
+        String old = prefs.getString("bookmarks", "");
+        if (old.contains("||" + url)) {
+            toast("الصفحه دى متسجلة عندك بالفعل");
+            return;
+        }
+        prefs.edit().putString("bookmarks", old.length() == 0 ? line : old + "\n" + line).apply();
+        toast("اتضافت للإشارات");
+    }
+
+    private void showBookmarks() {
+        String raw = prefs.getString("bookmarks", "");
+        if (raw.trim().length() == 0) {
+            toast("مفيش إشارات لسه. من ⋮ ← أضف إشارة للصفحه");
+            return;
+        }
+        final String[] rows = raw.split("\\n");
+        final String[] labels = new String[rows.length];
+        for (int i = 0; i < rows.length; i++) {
+            String[] parts = rows[i].split("\\|\\|");
+            labels[i] = parts.length > 0 ? parts[0] : rows[i];
+            if (labels[i].length() > 46) labels[i] = labels[i].substring(0, 46) + "...";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("الإشارات")
+                .setItems(labels, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        String[] parts = rows[which].split("\\|\\|");
+                        String u = parts.length > 1 ? parts[1] : "";
+                        if (u.startsWith("http")) addTab(u);
+                    }
+                })
+                .setNegativeButton("إغلاق", null)
+                .show();
+    }
+
+    private void showHistory() {
+        String raw = prefs.getString("history", "");
+        if (raw.trim().length() == 0) {
+            toast("السجل فاضى");
+            return;
+        }
+        final String[] rows = raw.split("\\n");
+        final String[] labels = new String[rows.length];
+        for (int i = 0; i < rows.length; i++) {
+            String[] parts = rows[i].split("\\|\\|");
+            String t = parts.length > 1 && parts[1].length() > 0 ? parts[1] : (parts.length > 2 ? parts[2] : "");
+            if (t.length() > 46) t = t.substring(0, 46) + "...";
+            labels[i] = t;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("السجل")
+                .setItems(labels, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        String[] parts = rows[which].split("\\|\\|");
+                        String u = parts.length > 2 ? parts[2] : "";
+                        if (u.startsWith("http")) addTab(u);
+                    }
+                })
+                .setNeutralButton("مسح السجل", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        prefs.edit().putString("history", "").apply();
+                        toast("اتمسح السجل");
+                    }
+                })
+                .setNegativeButton("إغلاق", null)
+                .show();
+    }
+
+    private void findInPage() {
+        final EditText input = new EditText(this);
+        input.setHint("اكتب كلمة تدوّر عليها");
+        input.setTextSize(15);
+        new AlertDialog.Builder(this)
+                .setTitle("بحث فى الصفحه")
+                .setView(input)
+                .setPositiveButton("دوّر", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        web.findAllAsync(input.getText().toString());
+                    }
+                })
+                .setNeutralButton("التالى", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        web.findNext(true);
+                    }
+                })
+                .setNegativeButton("إغلاق", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        web.clearMatches();
+                    }
+                })
+                .show();
+    }
+
+    private void sharePage() {
+        String url = web == null ? null : web.getUrl();
+        if (url == null || !url.startsWith("http")) {
+            toast("مفيش صفحه تشاركها");
+            return;
+        }
+        String title = web.getTitle() == null ? url : web.getTitle();
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_SUBJECT, title);
+        i.putExtra(Intent.EXTRA_TEXT, title + "\n" + url);
+        try {
+            startActivity(Intent.createChooser(i, "مشاركة الصفحه"));
+        } catch (Throwable t) {
+            toast("مفيش تطبيق للمشاركة");
+        }
+    }
+
+    private void shareWhatsApp() {
+        String url = web == null ? null : web.getUrl();
+        if (url == null || !url.startsWith("http")) {
+            toast("مفيش صفحه تشاركها");
+            return;
+        }
+        String title = web.getTitle() == null ? url : web.getTitle();
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_TEXT, title + "\n" + url);
+        i.setPackage("com.whatsapp");
+        if (!startExternal(i, "واتساب مش متثبت، هنجيب قائمة المشاركة")) {
+            sharePage();
+        }
+    }
+
+    private void chooseTheme() {
+        final String[] names = new String[]{"تلقائى (زى النظام)", "غامق", "فاتح"};
+        int current = "dark".equals(theme) ? 1 : ("light".equals(theme) ? 2 : 0);
+        new AlertDialog.Builder(this)
+                .setTitle("وضع العرض")
+                .setSingleChoiceItems(names, current, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        theme = which == 1 ? "dark" : (which == 2 ? "light" : "auto");
+                        prefs.edit().putString("theme", theme).apply();
+                        d.dismiss();
+                        applyTheme();
+                    }
+                })
+                .setNegativeButton("إغلاق", null)
+                .show();
+    }
+
+    private boolean isSystemDark() {
+        int mode = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private boolean darkNow() {
+        return "dark".equals(theme) || ("auto".equals(theme) && isSystemDark());
+    }
+
+    private void applyPageTheme(WebView w) {
+        try {
+            boolean dark = darkNow();
+            WebSettings st = w.getSettings();
+            if (Build.VERSION.SDK_INT >= 33) {
+                st.setAlgorithmicDarkeningAllowed(dark);
+            } else if (Build.VERSION.SDK_INT >= 29) {
+                st.setForceDark(dark ? WebSettings.FORCE_DARK_ON : WebSettings.FORCE_DARK_OFF);
+            }
+            w.setBackgroundColor(dark ? Color.parseColor("#061228") : Color.WHITE);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void applyTheme() {
+        for (int i = 0; i < tabs.size(); i++) {
+            try {
+                applyPageTheme((WebView) tabs.get(i)[0]);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (web != null) {
+            web.reload();
+        }
+        toast(darkNow() ? "الوضع الغامق" : "الوضع الفاتح");
     }
 
     // ---------- external apps ----------
@@ -511,8 +744,9 @@ public class MainActivity extends Activity {
 
     // ---------- web ----------
 
-    private void setupWeb() {
-        WebSettings s = web.getSettings();
+    private WebView createWebView() {
+        WebView w = new WebView(this);
+        WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setLoadsImagesAutomatically(true);
@@ -525,11 +759,12 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(true);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         try {
-            s.setUserAgentString(s.getUserAgentString() + " FazlakaBrowser/0.2");
+            s.setUserAgentString(s.getUserAgentString() + " FazlakaBrowser/0.3");
         } catch (Exception ignored) {
         }
+        applyPageTheme(w);
 
-        web.setWebViewClient(new WebViewClient() {
+        w.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
                 String url = req.getUrl() == null ? "" : req.getUrl().toString();
@@ -572,12 +807,14 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView v, String url, android.graphics.Bitmap fav) {
+                if (v != web) return;
                 fullImagesForPage = false;
                 compressed.set(0);
                 adsBlocked.set(0);
                 bytesIn.set(0);
                 if (riskBanner != null) riskBanner.setVisibility(View.GONE);
-                if (url != null && url.startsWith("http") && !url.startsWith("https://fazlaka.home")) {
+                if (url != null && url.startsWith("http") && !url.startsWith("https://fazlaka.home")
+                        && !url.startsWith("https://fazlaka.search")) {
                     urlBar.setText(url);
                     try {
                         pageHost = android.net.Uri.parse(url).getHost();
@@ -592,12 +829,23 @@ public class MainActivity extends Activity {
                 if (firstPaintSec < 0 && appStartMs > 0) {
                     firstPaintSec = (SystemClock.uptimeMillis() - appStartMs) / 1000.0;
                 }
-                updateStatus();
-                injectGuards();
-                autoSaveLater();
+                if (v == web) {
+                    updateStatus();
+                    injectGuards();
+                    autoSaveLater();
+                    rememberVisit(url, v.getTitle());
+                }
             }
         });
-        web.setWebChromeClient(new WebChromeClient() {
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onReceivedTitle(WebView v, String title) {
+                int idx = indexOfTab(v);
+                if (idx >= 0 && title != null && title.length() > 0) {
+                    tabs.get(idx)[1] = title;
+                }
+            }
+
             @Override
             public boolean onConsoleMessage(ConsoleMessage m) {
                 try {
@@ -624,6 +872,102 @@ public class MainActivity extends Activity {
                 return false;
             }
         });
+        return w;
+    }
+
+    private int indexOfTab(WebView v) {
+        for (int i = 0; i < tabs.size(); i++) {
+            if (tabs.get(i)[0] == v) return i;
+        }
+        return -1;
+    }
+
+    private void addTab(String url) {
+        if (tabs.size() >= 8) {
+            toast("الحد الأقصى ٨ تبويبات، اقفل واحد الأول");
+            return;
+        }
+        WebView w = createWebView();
+        tabs.add(new Object[]{w, "تبويب جديد", url == null ? "" : url});
+        currentTab = tabs.size() - 1;
+        holder.removeAllViews();
+        holder.addView(w, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        web = w;
+        if (url == null || url.length() == 0) {
+            loadHome();
+        } else {
+            w.loadUrl(url);
+        }
+        updateTabButton();
+    }
+
+    private void switchTab(int i) {
+        if (i < 0 || i >= tabs.size() || i == currentTab) return;
+        currentTab = i;
+        holder.removeAllViews();
+        WebView w = (WebView) tabs.get(i)[0];
+        holder.addView(w, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        web = w;
+        String url = w.getUrl();
+        urlBar.setText(url == null ? "" : url);
+        updateStatus();
+        updateTabButton();
+    }
+
+    private void closeTab(int i) {
+        if (i < 0 || i >= tabs.size()) return;
+        WebView w = (WebView) tabs.get(i)[0];
+        holder.removeView(w);
+        try {
+            w.destroy();
+        } catch (Exception ignored) {
+        }
+        tabs.remove(i);
+        if (tabs.isEmpty()) {
+            addTab(null);
+            return;
+        }
+        currentTab = Math.min(i, tabs.size() - 1);
+        holder.removeAllViews();
+        WebView nw = (WebView) tabs.get(currentTab)[0];
+        holder.addView(nw, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        web = nw;
+        updateTabButton();
+    }
+
+    private void updateTabButton() {
+        if (tabBtn != null) tabBtn.setText(String.valueOf(tabs.size()));
+    }
+
+    private void showTabs() {
+        final String[] items = new String[tabs.size()];
+        for (int i = 0; i < tabs.size(); i++) {
+            String t = String.valueOf(tabs.get(i)[1]);
+            String u = String.valueOf(tabs.get(i)[2]);
+            if (t.length() == 0) t = u;
+            if (t.length() > 42) t = t.substring(0, 42) + "...";
+            items[i] = (i == currentTab ? "\u25cf " : "") + t;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("التبويبات (" + tabs.size() + ")")
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        switchTab(which);
+                    }
+                })
+                .setPositiveButton("تبويب جديد", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        addTab(null);
+                    }
+                })
+                .setNeutralButton("إغلاق الحالى", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        if (tabs.size() > 1) closeTab(currentTab);
+                        else toast("مش هينفع تقفل آخر تبويب");
+                    }
+                })
+                .setNegativeButton("رجوع", null)
+                .show();
     }
 
     private void updateStatus() {
@@ -695,6 +1039,14 @@ public class MainActivity extends Activity {
 
     private void showMoreMenu() {
         String[] items = new String[]{
+                "تبويب جديد",
+                "الإشارات",
+                "أضف إشارة للصفحه",
+                "السجل",
+                "بحث فى الصفحه",
+                "مشاركة الصفحه",
+                "مشاركة على واتساب",
+                "وضع العرض (غامق/فاتح)",
                 "صور كاملة للصفحه",
                 "احفظ الصفحه",
                 "الرئيسية",
@@ -707,12 +1059,20 @@ public class MainActivity extends Activity {
                 .setTitle("المزيد")
                 .setItems(items, new android.content.DialogInterface.OnClickListener() {
                     public void onClick(android.content.DialogInterface d, int which) {
-                        if (which == 0) loadFullImages();
-                        else if (which == 1) savePage();
-                        else if (which == 2) loadHome();
-                        else if (which == 3) showNumbers();
-                        else if (which == 4) chooseSearchEngine();
-                        else if (which == 5) startListening();
+                        if (which == 0) addTab(null);
+                        else if (which == 1) showBookmarks();
+                        else if (which == 2) addBookmark();
+                        else if (which == 3) showHistory();
+                        else if (which == 4) findInPage();
+                        else if (which == 5) sharePage();
+                        else if (which == 6) shareWhatsApp();
+                        else if (which == 7) chooseTheme();
+                        else if (which == 8) loadFullImages();
+                        else if (which == 9) savePage();
+                        else if (which == 10) loadHome();
+                        else if (which == 11) showNumbers();
+                        else if (which == 12) chooseSearchEngine();
+                        else if (which == 13) startListening();
                         else askTypedCommand();
                     }
                 })
@@ -1688,6 +2048,8 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (web != null && web.canGoBack()) {
             web.goBack();
+        } else if (tabs.size() > 1) {
+            closeTab(currentTab);
         } else {
             super.onBackPressed();
         }
@@ -1872,4 +2234,4 @@ class Summarizer {
         }
         return out.toString().trim();
     }
-            }
+    }
