@@ -63,9 +63,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class MainActivity extends Activity {
 
     private static final int REQ_MIC = 101;
-    private static final String GREEN = "#0F6B52";
-    private static final String DARK = "#0B1220";
-    private static final String FIELD = "#134D3E";
+    private static final String GREEN = "#0A1B3D";
+    private static final String DARK = "#061228";
+    private static final String FIELD = "#0E2A5C";
+    private static final String RED = "#C8102E";
+    private static final String MUTED = "#9DB2D6";
     private static final String TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
     private static final String PROXY = "https://wsrv.nl/";
 
@@ -118,6 +120,8 @@ public class MainActivity extends Activity {
     private final AtomicInteger compressed = new AtomicInteger(0);
     private final AtomicInteger adsBlocked = new AtomicInteger(0);
     private final AtomicInteger bytesIn = new AtomicInteger(0);
+    private final AtomicInteger proxyFails = new AtomicInteger(0);
+    private volatile long proxyOffUntil = 0;
     private boolean mobileData = false;
 
     private String pageText = "";
@@ -202,7 +206,7 @@ public class MainActivity extends Activity {
         urlBar = new EditText(this);
         urlBar.setSingleLine(true);
         urlBar.setHint("عنوان موقع أو كلمة بحث");
-        urlBar.setHintTextColor(Color.parseColor("#8FB8AB"));
+        urlBar.setHintTextColor(Color.parseColor(MUTED));
         urlBar.setTextColor(Color.WHITE);
         urlBar.setTextSize(14);
         urlBar.setBackgroundColor(Color.parseColor(FIELD));
@@ -222,22 +226,23 @@ public class MainActivity extends Activity {
         ulp.setMargins(dp(6), 0, dp(6), 0);
         header.addView(urlBar, ulp);
 
-        Button mic = chip("🎙");
-        mic.setTextSize(16);
-        mic.setContentDescription("أمر صوتى");
-        mic.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { startListening(); }
+        Button assistant = chip("\u2728 فذلكة");
+        assistant.setTextSize(13);
+        assistant.setBackgroundColor(Color.parseColor(RED));
+        assistant.setContentDescription("مساعد فذلكة");
+        assistant.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { openAssistant(); }
         });
-        mic.setOnLongClickListener(new View.OnLongClickListener() {
-            public boolean onLongClick(View v) { askTypedCommand(); return true; }
+        assistant.setOnLongClickListener(new View.OnLongClickListener() {
+            public boolean onLongClick(View v) { startListening(); return true; }
         });
-        header.addView(mic, wrap());
+        header.addView(assistant, wrap());
         root.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setPadding(dp(8), dp(4), dp(8), dp(4));
-        bar.setBackgroundColor(Color.parseColor("#111C2B"));
+        bar.setBackgroundColor(Color.parseColor("#08152F"));
 
         saverBtn = chip("توفير النت");
         saverBtn.setOnClickListener(new View.OnClickListener() {
@@ -250,12 +255,6 @@ public class MainActivity extends Activity {
             public void onClick(View v) { loadFullImages(); }
         });
         bar.addView(imgs, wrap());
-
-        Button sum = chip("ملخص");
-        sum.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { summarize(); }
-        });
-        bar.addView(sum, wrap());
 
         Button reader = chip("قارئ");
         reader.setOnClickListener(new View.OnClickListener() {
@@ -287,10 +286,10 @@ public class MainActivity extends Activity {
         root.addView(hs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         status = new TextView(this);
-        status.setTextColor(Color.parseColor("#9FB3AE"));
+        status.setTextColor(Color.parseColor(MUTED));
         status.setTextSize(11);
         status.setPadding(dp(10), dp(3), dp(10), dp(3));
-        status.setBackgroundColor(Color.parseColor("#0E1726"));
+        status.setBackgroundColor(Color.parseColor("#0A1633"));
         root.addView(status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout holder = new LinearLayout(this);
@@ -376,7 +375,7 @@ public class MainActivity extends Activity {
 
     private byte[] fetchCompressed(String url) {
         String proxied = PROXY + "?url=" + android.net.Uri.encode(url) + "&w=820&q=70&output=webp&we&il";
-        byte[] b = httpGetBytes(proxied, 4 * 1024 * 1024, 6500);
+        byte[] b = httpGetBytes(proxied, 4 * 1024 * 1024, 4500);
         if (b == null || b.length < 120) return null;
         return b;
     }
@@ -431,15 +430,20 @@ public class MainActivity extends Activity {
                     adsBlocked.incrementAndGet();
                     return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                 }
-                if (dataSaver && !fullImagesForPage && isImageRequest(req)) {
+                if (dataSaver && !fullImagesForPage && isImageRequest(req)
+                        && System.currentTimeMillis() > proxyOffUntil) {
                     String lower = url.toLowerCase(Locale.US);
                     if (lower.contains("wsrv.nl")) return null;
                     if (lower.endsWith(".svg") || lower.endsWith(".ico")) return null;
                     byte[] img = fetchCompressed(url);
                     if (img != null) {
+                        proxyFails.set(0);
                         compressed.incrementAndGet();
                         bytesIn.addAndGet(img.length);
                         return new WebResourceResponse("image/webp", null, new ByteArrayInputStream(img));
+                    }
+                    if (proxyFails.incrementAndGet() >= 3) {
+                        proxyOffUntil = System.currentTimeMillis() + 120000L;
                     }
                 }
                 return null;
@@ -509,7 +513,7 @@ public class MainActivity extends Activity {
 
     private void updateSaverBtn() {
         saverBtn.setText(dataSaver ? "توفير النت: شغال" : "توفير النت: مقفول");
-        saverBtn.setBackgroundColor(Color.parseColor(dataSaver ? "#1F7A5C" : "#33404F"));
+        saverBtn.setBackgroundColor(Color.parseColor(dataSaver ? RED : "#1B335C"));
         updateStatus();
     }
 
@@ -543,14 +547,16 @@ public class MainActivity extends Activity {
     private String homeHtml() {
         return "<!DOCTYPE html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>"
                 + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                + "<style>body{margin:0;background:#0B1220;color:#E8F0EE;font-family:system-ui,sans-serif;padding:22px}"
-                + "h1{color:#FFC857;font-size:26px;margin:0 0 6px}p{color:#9FB3AE;line-height:1.7;font-size:14px}"
+                + "<style>body{margin:0;background:#061228;color:#F2F5FB;font-family:system-ui,sans-serif;padding:22px}"
+                + "h1{color:#FFFFFF;font-size:27px;margin:0 0 6px}"
+                + "h1 span{color:#C8102E}"
+                + "p{color:#9DB2D6;line-height:1.7;font-size:14px}"
                 + ".g{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}"
-                + "a{display:block;background:#134D3E;color:#fff;text-decoration:none;padding:12px 16px;border-radius:14px;font-size:15px}"
-                + "ul{padding-right:18px;color:#C9D8D4;font-size:13px;line-height:2}"
-                + "b{color:#FFC857}</style></head><body>"
-                + "<h1>فذلكة</h1>"
-                + "<p>متصفح مصرى خفيف على النت: الصور بتوصل مضغوطة، الإعلانات بتتقفل، والصفحات اللى بتحبها تتقرا من غير نت.</p>"
+                + "a{display:block;background:#0E2A5C;color:#fff;text-decoration:none;padding:12px 16px;border-radius:14px;font-size:15px;border:1px solid #17356B}"
+                + "ul{padding-right:18px;color:#C8D6F0;font-size:13px;line-height:2}"
+                + "b{color:#FF5A6E}</style></head><body>"
+                + "<h1>فذلكة<span>.</span></h1>"
+                + "<p>أول متصفح مصرى بالذكاء الاصطناعى: بيوفّر نتك، بيحميك من النصب، وبيتكلم معاك بالمصرى.</p>"
                 + "<div class='g'>"
                 + "<a href='https://www.google.com'>جوجل</a>"
                 + "<a href='https://ar.wikipedia.org'>ويكيبيديا</a>"
@@ -559,7 +565,7 @@ public class MainActivity extends Activity {
                 + "<a href='https://news.google.com/?hl=ar'>الأخبار</a>"
                 + "</div>"
                 + "<p><b>جرّب:</b></p><ul>"
-                + "<li><b>ملخص</b>: أهم الكلام فى الصفحه، وتقدر تسمعه.</li>"
+                + "<li><b>\u2728 فذلكة</b> فوق: يلخّص الصفحه، يقراها لك، ويجاوب على أسئلتك عنها.</li>"
                 + "<li><b>قارئ</b>: الصفحه من غير قوائم وإعلانات بخط كبير.</li>"
                 + "<li><b>🎙</b> وقول: \"افتح جوجل\" أو \"ابحث عن أسعار اللحمة\".</li>"
                 + "<li><b>احفظ</b> الصفحه وتلاقيها فى <b>المحفوظة</b> من غير نت.</li>"
@@ -709,6 +715,50 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void openAssistant() {
+        String[] items = new String[]{
+                "لخّص الصفحه",
+                "اسمع الصفحه",
+                "اسأل عن الصفحه",
+                "أمر بالصوت",
+                "أمر بالكتابة"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("مساعد فذلكة")
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        if (which == 0) summarize();
+                        else if (which == 1) readPageAloud();
+                        else if (which == 2) askFlow();
+                        else if (which == 3) startListening();
+                        else askTypedCommand();
+                    }
+                })
+                .setNegativeButton("إغلاق", null)
+                .show();
+    }
+
+    private void askFlow() {
+        toast("بجهّز الصفحه...");
+        web.evaluateJavascript(EXTRACT_JS, new android.webkit.ValueCallback<String>() {
+            public void onReceiveValue(String val) {
+                try {
+                    String raw = new JSONArray("[" + val + "]").getString(0);
+                    JSONObject o = new JSONObject(raw);
+                    pageText = o.optString("text", "");
+                    pageTitle = o.optString("title", "");
+                } catch (Exception e) {
+                    pageText = "";
+                }
+                if (pageText == null || pageText.trim().length() < 80) {
+                    toast("الصفحة فيها نص قليل");
+                    return;
+                }
+                askAboutPage();
+            }
+        });
+    }
+
     // ---------- reader mode ----------
 
     private static final String READER_JS =
@@ -766,8 +816,8 @@ public class MainActivity extends Activity {
                 + "font-family:system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;font-size:19px;line-height:1.95}"
                 + "h1{font-size:25px;line-height:1.5;margin:0 0 14px}h2,h3{line-height:1.5}"
                 + "img{max-width:100%;height:auto;border-radius:10px;margin:12px 0}"
-                + "p{margin:0 0 16px}a{color:#0F6B52}"
-                + "blockquote{border-inline-start:4px solid #0F6B52;margin:16px 0;padding:4px 14px;color:#3A3F42}"
+                + "p{margin:0 0 16px}a{color:#A3122B}"
+                + "blockquote{border-inline-start:4px solid #C8102E;margin:16px 0;padding:4px 14px;color:#3A3F42}"
                 + "figure{margin:16px 0}figcaption{font-size:14px;color:#5A6266}"
                 + ".src{font-size:13px;color:#6A7276;margin-top:26px;border-top:1px solid #E3DCD2;padding-top:10px}"
                 + "</style></head><body><h1>" + escapeHtml(title) + "</h1>" + body
