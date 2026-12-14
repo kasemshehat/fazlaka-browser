@@ -334,6 +334,96 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    // ---------- external apps ----------
+
+    private boolean handleExternal(String url) {
+        if (url == null || url.length() == 0) return false;
+        String lower = url.toLowerCase(Locale.US);
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            String host = "";
+            try {
+                host = String.valueOf(android.net.Uri.parse(url).getHost());
+            } catch (Exception ignored) {
+            }
+            if (host == null) host = "";
+            host = host.toLowerCase(Locale.US);
+            if (host.equals("wa.me") || host.endsWith(".wa.me") || host.equals("api.whatsapp.com")) {
+                return openInApp(url, "com.whatsapp", "واتساب مش متثبت، بنفتح الصفحه");
+            }
+            return false;
+        }
+        if (lower.startsWith("whatsapp:")) {
+            if (openInApp(url, "com.whatsapp", "واتساب مش متثبت على الموبايل")) return true;
+            return true;
+        }
+        if (lower.startsWith("tel:")) {
+            if (startExternal(new Intent(Intent.ACTION_DIAL, android.net.Uri.parse(url)), "مفيش تطبيق تليفون")) return true;
+            return true;
+        }
+        if (lower.startsWith("sms:") || lower.startsWith("smsto:")) {
+            if (startExternal(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)), "مفيش تطبيق رسايل")) return true;
+            return true;
+        }
+        if (lower.startsWith("mailto:")) {
+            if (startExternal(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)), "مفيش تطبيق إيميل")) return true;
+            return true;
+        }
+        if (lower.startsWith("intent:")) {
+            try {
+                Intent i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                i.addCategory(Intent.CATEGORY_BROWSABLE);
+                i.setComponent(null);
+                i.setSelector(null);
+                if (startExternal(i, null)) return true;
+                String fallback = null;
+                try {
+                    fallback = i.getStringExtra("browser_fallback_url");
+                } catch (Throwable ignored) {
+                }
+                if (fallback != null && fallback.startsWith("http")) {
+                    web.loadUrl(fallback);
+                    return true;
+                }
+                toast("الرابط ده مش بيفتح على الموبايل");
+            } catch (Throwable t) {
+                toast("الرابط ده مش بيفتح على الموبايل");
+            }
+            return true;
+        }
+        if (lower.contains("://")) {
+            try {
+                if (startExternal(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)), "الرابط ده مش بيفتح على الموبايل")) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+            toast("الرابط ده مش بيفتح على الموبايل");
+            return true;
+        }
+        return false;
+    }
+
+    private boolean openInApp(String url, String pkg, String missingNote) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+            i.setPackage(pkg);
+            if (startExternal(i, missingNote)) return true;
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private boolean startExternal(Intent i, String missingNote) {
+        try {
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            return true;
+        } catch (Throwable t) {
+            if (missingNote != null) toast(missingNote);
+            return false;
+        }
+    }
+
     // ---------- networking ----------
 
     private boolean isMobileData() {
@@ -466,6 +556,18 @@ public class MainActivity extends Activity {
                     }
                 }
                 return null;
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                if (req == null || req.getUrl() == null) return false;
+                if (!req.isForMainFrame()) return false;
+                return handleExternal(req.getUrl().toString());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, String url) {
+                return handleExternal(url);
             }
 
             @Override
