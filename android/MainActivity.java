@@ -8,6 +8,8 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
@@ -19,6 +21,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.webkit.ConsoleMessage;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -28,6 +32,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -35,10 +40,14 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStreamWriter;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -58,19 +67,66 @@ public class MainActivity extends Activity {
     private static final String DARK = "#0B1220";
     private static final String FIELD = "#134D3E";
     private static final String TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
+    private static final String PROXY = "https://wsrv.nl/";
+
+    private static final String[] AD_HOSTS = {
+            "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
+            "googletagservices.com", "adnxs.com", "adsrvr.org", "criteo.com", "criteo.net", "taboola.com",
+            "outbrain.com", "rubiconproject.com", "pubmatic.com", "openx.net", "smartadserver.com",
+            "33across.com", "moatads.com", "scorecardresearch.com", "quantserve.com", "amazon-adsystem.com",
+            "adcolony.com", "applovin.com", "inmobi.com", "chartboost.com", "mopub.com", "adform.net",
+            "ads.yahoo.com", "advertising.com", "serving-sys.com", "zedo.com", "revcontent.com",
+            "mgid.com", "propellerads.com", "popads.net", "adsterra.com", "clickadu.com", "exoclick.com",
+            "juicyads.com", "trafficjunky.com", "onclickads.net", "adcash.com", "hilltopads.net",
+            "connect.facebook.net", "analytics.tiktok.com", "ads.tiktok.com", "bat.bing.com"
+    };
+
+    private static final String[][] BRANDS = {
+            {"vodafone", "vodafone.com.eg"},
+            {"etisalat", "etisalat.eg"},
+            {"orange", "orange.eg"},
+            {"instapay", "instapay.com.eg"},
+            {"insta pay", "instapay.com.eg"},
+            {"nbe", "nbe.com.eg"},
+            {"banquemisr", "banquemisr.com"},
+            {"cib", "cibeg.com"},
+            {"qnb", "qnbalahli.com"},
+            {"fawry", "fawry.com"},
+            {"paypal", "paypal.com"},
+            {"visa", "visa.com"},
+            {"mastercard", "mastercard.com"},
+            {"facebook", "facebook.com"},
+            {"whatsapp", "whatsapp.com"},
+            {"telegram", "telegram.org"},
+            {"google", "google.com"},
+            {"microsoft", "microsoft.com"},
+            {"apple", "apple.com"},
+            {"netflix", "netflix.com"}
+    };
 
     private WebView web;
     private EditText urlBar;
     private TextView status;
     private Button saverBtn;
+    private LinearLayout root;
+    private LinearLayout riskBanner;
+    private TextView riskText;
     private SharedPreferences prefs;
 
     private boolean dataSaver = true;
-    private boolean imagesAllowedForPage = false;
-    private final AtomicInteger blocked = new AtomicInteger(0);
+    private boolean fullImagesForPage = false;
+    private final AtomicInteger compressed = new AtomicInteger(0);
+    private final AtomicInteger adsBlocked = new AtomicInteger(0);
+    private final AtomicInteger bytesIn = new AtomicInteger(0);
+    private boolean mobileData = false;
 
     private String pageText = "";
     private String pageTitle = "";
+    private String pageHost = "";
+    private String readerUrl = "";
+
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private int autoSaveTick = 0;
 
     private TextToSpeech tts;
     private boolean ttsReady = false;
@@ -97,10 +153,38 @@ public class MainActivity extends Activity {
     }
 
     private View buildUi() {
-        LinearLayout root = new LinearLayout(this);
+        root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.parseColor(DARK));
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
+        riskBanner = new LinearLayout(this);
+        riskBanner.setOrientation(LinearLayout.VERTICAL);
+        riskBanner.setBackgroundColor(Color.parseColor("#7A1B1B"));
+        riskBanner.setPadding(dp(12), dp(8), dp(12), dp(8));
+        riskText = new TextView(this);
+        riskText.setTextColor(Color.WHITE);
+        riskText.setTextSize(13);
+        riskText.setLineSpacing(dp(2), 1f);
+        riskBanner.addView(riskText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout riskRow = new LinearLayout(this);
+        riskRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button back = chip("رجوع");
+        back.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                riskBanner.setVisibility(View.GONE);
+                if (web.canGoBack()) web.goBack();
+            }
+        });
+        Button cont = chip("كمل على مسؤوليتى");
+        cont.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { riskBanner.setVisibility(View.GONE); }
+        });
+        riskRow.addView(back, wrap());
+        riskRow.addView(cont, wrap());
+        riskBanner.addView(riskRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        riskBanner.setVisibility(View.GONE);
+        root.addView(riskBanner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -161,9 +245,9 @@ public class MainActivity extends Activity {
         });
         bar.addView(saverBtn, wrap());
 
-        Button imgs = chip("صور");
+        Button imgs = chip("صور كاملة");
         imgs.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { loadImages(); }
+            public void onClick(View v) { loadFullImages(); }
         });
         bar.addView(imgs, wrap());
 
@@ -172,6 +256,12 @@ public class MainActivity extends Activity {
             public void onClick(View v) { summarize(); }
         });
         bar.addView(sum, wrap());
+
+        Button reader = chip("قارئ");
+        reader.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { readerMode(); }
+        });
+        bar.addView(reader, wrap());
 
         Button save = chip("احفظ");
         save.setOnClickListener(new View.OnClickListener() {
@@ -226,6 +316,93 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    // ---------- networking ----------
+
+    private boolean isMobileData() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            android.net.Network n = cm.getActiveNetwork();
+            if (n == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+            return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private boolean isAdHost(String host) {
+        if (host == null || host.length() == 0) return false;
+        String h = host.toLowerCase(Locale.US);
+        for (int i = 0; i < AD_HOSTS.length; i++) {
+            if (h.equals(AD_HOSTS[i]) || h.endsWith("." + AD_HOSTS[i])) return true;
+        }
+        return false;
+    }
+
+    private byte[] httpGetBytes(String urlStr, int maxBytes, int timeoutMs) {
+        HttpURLConnection c = null;
+        try {
+            URL u = new URL(urlStr);
+            c = (HttpURLConnection) u.openConnection();
+            c.setInstanceFollowRedirects(true);
+            c.setConnectTimeout(timeoutMs);
+            c.setReadTimeout(timeoutMs);
+            c.setRequestProperty("User-Agent", "FazlakaBrowser/0.2 (Android)");
+            c.setRequestProperty("Accept", "image/webp,image/*,*/*;q=0.8");
+            int code = c.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > maxBytes) {
+                    in.close();
+                    return null;
+                }
+                out.write(buf, 0, n);
+            }
+            in.close();
+            return out.toByteArray();
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private byte[] fetchCompressed(String url) {
+        String proxied = PROXY + "?url=" + android.net.Uri.encode(url) + "&w=820&q=70&output=webp&we&il";
+        byte[] b = httpGetBytes(proxied, 4 * 1024 * 1024, 6500);
+        if (b == null || b.length < 120) return null;
+        return b;
+    }
+
+    private boolean isImageRequest(WebResourceRequest req) {
+        String url = req.getUrl() == null ? "" : req.getUrl().toString();
+        String accept = "";
+        try {
+            Map<String, String> h = req.getRequestHeaders();
+            if (h != null && h.get("Accept") != null) accept = h.get("Accept");
+        } catch (Exception ignored) {
+        }
+        return accept.contains("image/") || looksLikeImage(url);
+    }
+
+    private boolean looksLikeImage(String url) {
+        String u = url.toLowerCase(Locale.US);
+        int q = u.indexOf('?');
+        if (q > 0) u = u.substring(0, q);
+        return u.endsWith(".jpg") || u.endsWith(".jpeg") || u.endsWith(".png") || u.endsWith(".gif")
+                || u.endsWith(".webp") || u.endsWith(".avif") || u.endsWith(".bmp") || u.endsWith(".svg")
+                || u.endsWith(".ico");
+    }
+
+    // ---------- web ----------
+
     private void setupWeb() {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -240,63 +417,86 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(true);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         try {
-            s.setUserAgentString(s.getUserAgentString() + " FazlakaBrowser/0.1");
+            s.setUserAgentString(s.getUserAgentString() + " FazlakaBrowser/0.2");
         } catch (Exception ignored) {
         }
 
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
-                if (!dataSaver || imagesAllowedForPage) return null;
                 String url = req.getUrl() == null ? "" : req.getUrl().toString();
+                String host = req.getUrl() == null || req.getUrl().getHost() == null ? "" : req.getUrl().getHost();
                 if (url.startsWith("data:") || url.startsWith("blob:")) return null;
-                String accept = "";
-                try {
-                    Map<String, String> h = req.getRequestHeaders();
-                    if (h != null && h.get("Accept") != null) accept = h.get("Accept");
-                } catch (Exception ignored) {
+                if (isAdHost(host)) {
+                    adsBlocked.incrementAndGet();
+                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                 }
-                if (accept.contains("image/") || looksLikeImage(url)) {
-                    blocked.incrementAndGet();
-                    return new WebResourceResponse("image/png", "utf-8",
-                            new ByteArrayInputStream(Base64.decode(TINY_PNG, Base64.DEFAULT)));
+                if (dataSaver && !fullImagesForPage && isImageRequest(req)) {
+                    String lower = url.toLowerCase(Locale.US);
+                    if (lower.contains("wsrv.nl")) return null;
+                    if (lower.endsWith(".svg") || lower.endsWith(".ico")) return null;
+                    byte[] img = fetchCompressed(url);
+                    if (img != null) {
+                        compressed.incrementAndGet();
+                        bytesIn.addAndGet(img.length);
+                        return new WebResourceResponse("image/webp", null, new ByteArrayInputStream(img));
+                    }
                 }
                 return null;
             }
 
             @Override
             public void onPageStarted(WebView v, String url, android.graphics.Bitmap fav) {
-                imagesAllowedForPage = false;
-                blocked.set(0);
-                if (url != null && url.startsWith("http") && !url.startsWith("https://fazlaka.home")) urlBar.setText(url);
+                fullImagesForPage = false;
+                compressed.set(0);
+                adsBlocked.set(0);
+                bytesIn.set(0);
+                if (riskBanner != null) riskBanner.setVisibility(View.GONE);
+                if (url != null && url.startsWith("http") && !url.startsWith("https://fazlaka.home")) {
+                    urlBar.setText(url);
+                    try {
+                        pageHost = android.net.Uri.parse(url).getHost();
+                    } catch (Exception e) {
+                        pageHost = "";
+                    }
+                }
             }
 
             @Override
             public void onPageFinished(WebView v, String url) {
                 updateStatus();
+                injectGuards();
+                autoSaveLater();
             }
         });
-        web.setWebChromeClient(new android.webkit.WebChromeClient());
-    }
-
-    private boolean looksLikeImage(String url) {
-        String u = url.toLowerCase(Locale.US);
-        int q = u.indexOf('?');
-        if (q > 0) u = u.substring(0, q);
-        return u.endsWith(".jpg") || u.endsWith(".jpeg") || u.endsWith(".png") || u.endsWith(".gif")
-                || u.endsWith(".webp") || u.endsWith(".avif") || u.endsWith(".bmp") || u.endsWith(".svg")
-                || u.endsWith(".ico");
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage m) {
+                try {
+                    String msg = m == null ? null : m.message();
+                    if (msg != null && msg.startsWith("FAZLAKA_RISK:")) {
+                        handleRisk(msg.substring(13));
+                    }
+                } catch (Exception ignored) {
+                }
+                return false;
+            }
+        });
     }
 
     private void updateStatus() {
-        int n = blocked.get();
-        if (dataSaver && n > 0) {
-            status.setText("توفير النت: منعنا " + n + " صورة. اضغط \"صور\" لو عايز تشوفها.");
-        } else if (dataSaver) {
-            status.setText("توفير النت شغال: النص بيوصل الأول والصور موقوفة.");
+        int c = compressed.get();
+        int a = adsBlocked.get();
+        int kb = bytesIn.get() / 1024;
+        StringBuilder sb = new StringBuilder();
+        if (dataSaver) {
+            sb.append("توفير النت: ضغطنا ").append(c).append(" صورة (").append(kb).append(" كيلو)");
         } else {
-            status.setText("توفير النت مقفول: الصفحة بتحمّل بالصور.");
+            sb.append("توفير النت مقفول");
         }
+        if (a > 0) sb.append(" · منعنا ").append(a).append(" إعلان");
+        if (mobileData) sb.append(" · بيانات الموبايل");
+        status.setText(sb.toString());
     }
 
     private void toggleSaver() {
@@ -304,7 +504,7 @@ public class MainActivity extends Activity {
         prefs.edit().putBoolean("data_saver", dataSaver).apply();
         updateSaverBtn();
         web.reload();
-        toast(dataSaver ? "وفّرنا الصور. النص بس." : "الصور هتتحمّل عادى.");
+        toast(dataSaver ? "الصور هتتحمّل مضغوطة" : "الصور هتتحمّل بحجمها الكامل");
     }
 
     private void updateSaverBtn() {
@@ -313,10 +513,10 @@ public class MainActivity extends Activity {
         updateStatus();
     }
 
-    private void loadImages() {
-        imagesAllowedForPage = true;
+    private void loadFullImages() {
+        fullImagesForPage = true;
         web.reload();
-        toast("بنحمّل صور الصفحة...");
+        toast("بنحمّل الصور بحجمها الكامل للصفحه دى");
     }
 
     private void goTo(String input) {
@@ -331,7 +531,7 @@ public class MainActivity extends Activity {
         } else {
             url = "https://www.google.com/search?q=" + android.net.Uri.encode(q);
         }
-        imagesAllowedForPage = false;
+        fullImagesForPage = false;
         web.loadUrl(url);
     }
 
@@ -350,7 +550,7 @@ public class MainActivity extends Activity {
                 + "ul{padding-right:18px;color:#C9D8D4;font-size:13px;line-height:2}"
                 + "b{color:#FFC857}</style></head><body>"
                 + "<h1>فذلكة</h1>"
-                + "<p>متصفح مصرى خفيف على النت: النص بيوصل الأول، والصور بس لما تطلبها، والصفحات اللى بتحبها تتقرا من غير نت.</p>"
+                + "<p>متصفح مصرى خفيف على النت: الصور بتوصل مضغوطة، الإعلانات بتتقفل، والصفحات اللى بتحبها تتقرا من غير نت.</p>"
                 + "<div class='g'>"
                 + "<a href='https://www.google.com'>جوجل</a>"
                 + "<a href='https://ar.wikipedia.org'>ويكيبيديا</a>"
@@ -359,12 +559,86 @@ public class MainActivity extends Activity {
                 + "<a href='https://news.google.com/?hl=ar'>الأخبار</a>"
                 + "</div>"
                 + "<p><b>جرّب:</b></p><ul>"
-                + "<li>اضغط <b>ملخص</b> عشان تاخد أهم الكلام فى الصفحه بالعربى وتسمعه.</li>"
-                + "<li>اضغط <b>🎙</b> وقول: \"افتح جوجل\" أو \"ابحث عن أسعار اللحمة\".</li>"
-                + "<li>اضغط <b>احفظ</b> والصفحه تتخزن، وتلاقيها فى <b>المحفوظة</b> من غير نت.</li>"
-                + "<li><b>توفير النت</b> بيمنع الصور لحد ما تضغط <b>صور</b>.</li>"
+                + "<li><b>ملخص</b>: أهم الكلام فى الصفحه، وتقدر تسمعه.</li>"
+                + "<li><b>قارئ</b>: الصفحه من غير قوائم وإعلانات بخط كبير.</li>"
+                + "<li><b>🎙</b> وقول: \"افتح جوجل\" أو \"ابحث عن أسعار اللحمة\".</li>"
+                + "<li><b>احفظ</b> الصفحه وتلاقيها فى <b>المحفوظة</b> من غير نت.</li>"
+                + "<li><b>صور كاملة</b> لو عايز تشوف الصور بحجمها الأصلى.</li>"
                 + "</ul></body></html>";
     }
+
+    // ---------- guards: scam warning + autoplay ----------
+
+    private static final String GUARD_JS =
+            "(function(){try{"
+                    + "var mobile=__MOBILE__;"
+                    + "function fix(){var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){var v=vs[i];"
+                    + "if(v.__fz)continue;v.__fz=1;try{v.setAttribute('preload','metadata');"
+                    + "if(mobile){v.autoplay=false;v.removeAttribute('autoplay');if(!v.paused)v.pause();}}catch(e){}}}"
+                    + "fix();try{new MutationObserver(fix).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}"
+                    + "var score=0;var why=[];var card=0,otp=0,pw=0;"
+                    + "var ins=document.querySelectorAll('input');"
+                    + "for(var i=0;i<ins.length;i++){var el=ins[i];"
+                    + "var s=((el.getAttribute('name')||'')+' '+(el.getAttribute('id')||'')+' '+(el.getAttribute('placeholder')||'')+' '"
+                    + "+(el.getAttribute('autocomplete')||'')+' '+(el.getAttribute('inputmode')||'')+' '+(el.getAttribute('aria-label')||'')).toLowerCase();"
+                    + "if(/card|ccnum|cc-number|cvv|cvc|expiry|securitycode|pan$/.test(s))card++;"
+                    + "else if(/otp|one-time|verification|verify|token/.test(s))otp++;"
+                    + "if((el.getAttribute('type')||'')==='password')pw++;}"
+                    + "var txt=(document.body?document.body.innerText:'').toLowerCase();"
+                    + "var lures=['اربح','جائزة','جوايز','مبروك','هدية','استلام الجايزة','بيانات البطاقة','رقم البطاقة','كود التحقق','رمز التحقق','فودافون كاش','اتصالات كاش','انستاباي','تحويل بنكى','تحويل بنكي'];"
+                    + "var hits=0;for(var i=0;i<lures.length;i++){if(txt.indexOf(lures[i])>=0)hits++;}"
+                    + "var https=location.protocol==='https:';"
+                    + "if(card>0&&!https){score+=3;why.push('بتطلب بيانات بطاقة على صفحه مش مؤمنه');}"
+                    + "else if(card>0){score+=1;}"
+                    + "if(otp>0&&(card>0||pw>0)){score+=1;why.push('بتطلب كود تحقق');}"
+                    + "if(hits>=3){score+=2;why.push('فيها كلام إغراء زى الجوايز والفلوس');}"
+                    + "else if(hits>=1&&card>0){score+=1;}"
+                    + "if(!https&&(pw>0||otp>0)){score+=1;}"
+                    + "console.log('FAZLAKA_RISK:'+JSON.stringify({s:score,w:why.join('، ')}));"
+                    + "}catch(e){}})()";
+
+    private void injectGuards() {
+        mobileData = isMobileData();
+        try {
+            String js = GUARD_JS.replace("__MOBILE__", mobileData ? "true" : "false");
+            web.evaluateJavascript(js, null);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void handleRisk(String json) {
+        try {
+            JSONObject o = new JSONObject(json);
+            int s = o.optInt("s", 0);
+            String w = o.optString("w", "");
+            int urlScore = urlRisk(pageHost);
+            if (urlScore >= 2) {
+                w = w.length() == 0 ? "الموقع ده بيشبه موقع معروف بس العنوان مختلف" : w + " · والعنوان بيشبه موقع معروف";
+            }
+            int total = s + urlScore;
+            if (total >= 3) {
+                riskText.setText("⚠ الصفحه دى مشبوهة: " + (w.length() == 0 ? "فيها علامات نصب" : w)
+                        + ". متكتبش بيانات بطاقة ولا كود تحقق.");
+                riskBanner.setVisibility(View.VISIBLE);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private int urlRisk(String host) {
+        if (host == null || host.length() == 0) return 0;
+        String h = host.toLowerCase(Locale.US);
+        for (int i = 0; i < BRANDS.length; i++) {
+            String brand = BRANDS[i][0];
+            String legit = BRANDS[i][1];
+            if (h.contains(brand) && !h.equals(legit) && !h.endsWith("." + legit)) {
+                return 2;
+            }
+        }
+        return 0;
+    }
+
+    // ---------- summary ----------
 
     private static final String EXTRACT_JS =
             "(function(){var cands=['article','main','[role=main]','.post-content','.article-body','#content'];"
@@ -390,19 +664,32 @@ public class MainActivity extends Activity {
                     return;
                 }
                 final String sum = Summarizer.summarize(pageText, pageTitle, 4);
-                AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this);
-                b.setTitle("ملخص الصفحه");
-                b.setMessage(sum);
-                b.setPositiveButton("اسمع", new android.content.DialogInterface.OnClickListener() {
-                    public void onClick(android.content.DialogInterface d, int w) { speak(sum); }
-                });
-                b.setNeutralButton("اسأل عن الصفحه", new android.content.DialogInterface.OnClickListener() {
-                    public void onClick(android.content.DialogInterface d, int w) { askAboutPage(); }
-                });
-                b.setNegativeButton("إغلاق", null);
-                b.show();
+                showTextDialog("ملخص الصفحه", sum, true);
             }
         });
+    }
+
+    private void showTextDialog(String title, String text, final boolean allowAsk) {
+        ScrollView sc = new ScrollView(this);
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(16);
+        tv.setLineSpacing(dp(4), 1f);
+        tv.setPadding(dp(16), dp(8), dp(16), dp(8));
+        sc.addView(tv);
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle(title);
+        b.setView(sc);
+        b.setPositiveButton("اسمع", new android.content.DialogInterface.OnClickListener() {
+            public void onClick(android.content.DialogInterface d, int w) { speak(tv.getText().toString()); }
+        });
+        if (allowAsk) {
+            b.setNeutralButton("اسأل عن الصفحه", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int w) { askAboutPage(); }
+            });
+        }
+        b.setNegativeButton("إغلاق", null);
+        b.show();
     }
 
     private void askAboutPage() {
@@ -414,20 +701,80 @@ public class MainActivity extends Activity {
                 .setView(input)
                 .setPositiveButton("دوّر", new android.content.DialogInterface.OnClickListener() {
                     public void onClick(android.content.DialogInterface d, int w) {
-                        final String a = Summarizer.answer(pageText, input.getText().toString());
-                        AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this);
-                        b.setTitle("من نص الصفحه");
-                        b.setMessage(a);
-                        b.setPositiveButton("اسمع", new android.content.DialogInterface.OnClickListener() {
-                            public void onClick(android.content.DialogInterface d2, int w2) { speak(a); }
-                        });
-                        b.setNegativeButton("إغلاق", null);
-                        b.show();
+                        String a = Summarizer.answer(pageText, input.getText().toString());
+                        showTextDialog("من نص الصفحه", a, false);
                     }
                 })
                 .setNegativeButton("إلغاء", null)
                 .show();
     }
+
+    // ---------- reader mode ----------
+
+    private static final String READER_JS =
+            "(function(){try{"
+                    + "function weight(el){var ps=el.querySelectorAll('p');var t=0;for(var i=0;i<ps.length;i++){t+=ps[i].innerText.length;}"
+                    + "return t-el.querySelectorAll('a').length*12-el.querySelectorAll('nav,aside,form').length*40;}"
+                    + "var cands=[].slice.call(document.querySelectorAll('article,main,[role=main],div,section'));"
+                    + "var best=document.body,bs=0;"
+                    + "for(var i=0;i<cands.length;i++){var el=cands[i];if(el.querySelectorAll('p').length<3)continue;"
+                    + "var s=weight(el);if(s>bs){bs=s;best=el;}}"
+                    + "var c=best.cloneNode(true);"
+                    + "var junk=c.querySelectorAll('script,style,nav,aside,form,iframe,footer,header,button,input,select,textarea,video,audio,noscript,svg');"
+                    + "for(var k=0;k<junk.length;k++){if(junk[k].parentNode)junk[k].parentNode.removeChild(junk[k]);}"
+                    + "var imgs=c.querySelectorAll('img');"
+                    + "for(var m=0;m<imgs.length;m++){var src=imgs[m].getAttribute('src');"
+                    + "if(src){try{imgs[m].setAttribute('src',new URL(src,location.href).href);}catch(e){}}"
+                    + "imgs[m].removeAttribute('srcset');imgs[m].removeAttribute('loading');}"
+                    + "var h1=document.querySelector('h1');"
+                    + "var title=((h1&&h1.innerText)||document.title||'').trim().slice(0,200);"
+                    + "return JSON.stringify({title:title,url:location.href,html:c.innerHTML.slice(0,400000)});"
+                    + "}catch(e){return JSON.stringify({title:'',url:'',html:'',err:''+e});}})()";
+
+    private void readerMode() {
+        toast("بجهّز وضع القراءة...");
+        web.evaluateJavascript(READER_JS, new android.webkit.ValueCallback<String>() {
+            public void onReceiveValue(String val) {
+                try {
+                    String raw = new JSONArray("[" + val + "]").getString(0);
+                    JSONObject o = new JSONObject(raw);
+                    String html = o.optString("html", "");
+                    String title = o.optString("title", "");
+                    if (html.length() < 200) {
+                        toast("مفيش مقال فى الصفحه دى");
+                        return;
+                    }
+                    readerUrl = o.optString("url", "");
+                    web.loadDataWithBaseURL(readerUrl, readerHtml(title, html), "text/html", "utf-8", null);
+                    status.setText("وضع القراءة — اضغط رجوع فى الموبايل للصفحه الأصلية");
+                } catch (Exception e) {
+                    toast("مفيش مقال فى الصفحه دى");
+                }
+            }
+        });
+    }
+
+    private String escapeHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    private String readerHtml(String title, String body) {
+        return "<!DOCTYPE html><html lang='ar' dir='auto'><head><meta charset='utf-8'>"
+                + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<style>body{margin:0;padding:18px 16px 60px;background:#FBF8F3;color:#16181A;"
+                + "font-family:system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;font-size:19px;line-height:1.95}"
+                + "h1{font-size:25px;line-height:1.5;margin:0 0 14px}h2,h3{line-height:1.5}"
+                + "img{max-width:100%;height:auto;border-radius:10px;margin:12px 0}"
+                + "p{margin:0 0 16px}a{color:#0F6B52}"
+                + "blockquote{border-inline-start:4px solid #0F6B52;margin:16px 0;padding:4px 14px;color:#3A3F42}"
+                + "figure{margin:16px 0}figcaption{font-size:14px;color:#5A6266}"
+                + ".src{font-size:13px;color:#6A7276;margin-top:26px;border-top:1px solid #E3DCD2;padding-top:10px}"
+                + "</style></head><body><h1>" + escapeHtml(title) + "</h1>" + body
+                + "<div class='src'>وضع القراءة — فذلكة</div></body></html>";
+    }
+
+    // ---------- offline save ----------
 
     private static final String SAVE_JS =
             "(function(){try{"
@@ -438,7 +785,9 @@ public class MainActivity extends Activity {
                     + "for(var k=0;k<drop.length;k++){if(drop[k].parentNode)drop[k].parentNode.removeChild(drop[k]);}"
                     + "var imgs=c.querySelectorAll('img');"
                     + "for(var m=0;m<imgs.length;m++){imgs[m].removeAttribute('src');imgs[m].removeAttribute('srcset');}"
+                    + "var t=(document.title||'').replace(/</g,'');"
                     + "var html='<!DOCTYPE html><html dir=\"rtl\"><head><meta charset=\"utf-8\">"
+                    + "<title>'+t+'</title>"
                     + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                     + "<base href=\"'+location.href+'\"><style>'+css+'</style>"
                     + "<style>body{font-size:18px;line-height:1.9;padding:14px;background:#fff;color:#111}"
@@ -503,7 +852,7 @@ public class MainActivity extends Activity {
         String title = f.getName();
         try {
             FileInputStream in = new FileInputStream(f);
-            byte[] buf = new byte[4096];
+            byte[] buf = new byte[8192];
             int n = in.read(buf);
             in.close();
             if (n > 0) {
@@ -516,6 +865,7 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
+        if (title.length() == 0) title = f.getName();
         if (title.length() > 60) title = title.substring(0, 60) + "...";
         return title;
     }
@@ -539,6 +889,99 @@ public class MainActivity extends Activity {
             toast("مقدرتش أفتح الصفحه");
         }
     }
+
+    // ---------- automatic offline copy ----------
+
+    private void autoSaveLater() {
+        final int tick = ++autoSaveTick;
+        ui.postDelayed(new Runnable() {
+            public void run() {
+                if (tick != autoSaveTick) return;
+                try {
+                    web.evaluateJavascript(EXTRACT_JS, new android.webkit.ValueCallback<String>() {
+                        public void onReceiveValue(String val) {
+                            String url = "";
+                            try {
+                                String raw = new JSONArray("[" + val + "]").getString(0);
+                                JSONObject o = new JSONObject(raw);
+                                String text = o.optString("text", "");
+                                url = o.optString("url", "");
+                                if (text.length() < 900 || text.length() > 150000) return;
+                                if (!url.startsWith("http") || url.startsWith("https://fazlaka.home")) return;
+                            } catch (Exception e) {
+                                return;
+                            }
+                            final String keepUrl = url;
+                            try {
+                                web.evaluateJavascript(SAVE_JS, new android.webkit.ValueCallback<String>() {
+                                    public void onReceiveValue(String v2) {
+                                        try {
+                                            String raw2 = new JSONArray("[" + v2 + "]").getString(0);
+                                            JSONObject o2 = new JSONObject(raw2);
+                                            String html = o2.optString("html", "");
+                                            if (html.length() < 500) return;
+                                            File dir = new File(getFilesDir(), "offline");
+                                            if (!dir.exists()) dir.mkdirs();
+                                            File f = new File(dir, "a" + System.currentTimeMillis() + ".html");
+                                            FileOutputStream fos = new FileOutputStream(f);
+                                            OutputStreamWriter w = new OutputStreamWriter(fos, "UTF-8");
+                                            w.write(html);
+                                            w.close();
+                                            pruneSaved(dir, 40);
+                                        } catch (Exception ignored) {
+                                        }
+                                    }
+                                });
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    });
+                } catch (Exception ignored) {
+                }
+            }
+        }, 2500);
+    }
+
+    private void pruneSaved(File dir, int keep) {
+        File[] files = dir.listFiles();
+        if (files == null || files.length <= keep) return;
+        List<File> list = new ArrayList<File>(Arrays.asList(files));
+        Collections.sort(list, new Comparator<File>() {
+            public int compare(File a, File b) { return Long.compare(b.lastModified(), a.lastModified()); }
+        });
+        for (int i = keep; i < list.size(); i++) {
+            try {
+                list.get(i).delete();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void readPageAloud() {
+        toast("بقرا الصفحه...");
+        web.evaluateJavascript(EXTRACT_JS, new android.webkit.ValueCallback<String>() {
+            public void onReceiveValue(String val) {
+                try {
+                    String raw = new JSONArray("[" + val + "]").getString(0);
+                    JSONObject o = new JSONObject(raw);
+                    String text = o.optString("text", "");
+                    pageText = text;
+                    pageTitle = o.optString("title", "");
+                    if (text == null || text.trim().length() < 60) {
+                        toast("مفيش نص فى الصفحه دى");
+                        return;
+                    }
+                    String flat = text.replaceAll("\\s+", " ").trim();
+                    if (flat.length() > 2600) flat = flat.substring(0, 2600);
+                    speak(flat);
+                } catch (Exception e) {
+                    toast("مقدرتش اقرا الصفحه");
+                }
+            }
+        });
+    }
+
+    // ---------- voice ----------
 
     private void setupTts() {
         tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
@@ -644,12 +1087,20 @@ public class MainActivity extends Activity {
         String n = Summarizer.norm(cmd).trim();
         if (n.length() == 0) return;
 
-        if (n.contains("ملخص") || n.contains("لخص") || n.startsWith("اقرا")) {
+        if (n.contains("ملخص") || n.contains("لخص")) {
             summarize();
             return;
         }
+        if (n.contains("اسم") || n.contains("اقرا الصفحه") || n.contains("اقرا الصفحه") || n.contains("قولى الصفحه")) {
+            readPageAloud();
+            return;
+        }
+        if (n.contains("قارئ") || n.contains("قراءه")) {
+            readerMode();
+            return;
+        }
         if (n.contains("صور")) {
-            loadImages();
+            loadFullImages();
             return;
         }
         if (n.contains("احفظ")) {
