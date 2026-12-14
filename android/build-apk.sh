@@ -28,10 +28,26 @@ echo "== deps"
 LIBS="$OUT/libs"
 mkdir -p "$LIBS"
 ZX="$LIBS/core-3.5.3.jar"
-if [ ! -f "$ZX" ]; then
-  curl -sSL --max-time 120 -o "$ZX" "https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar" || echo "warning: zxing download failed"
+if [ ! -s "$ZX" ]; then
+  ok=0
+  for i in 1 2 3; do
+    if curl -sSL --max-time 120 -o "$ZX" "https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar"; then
+      if [ -s "$ZX" ]; then ok=1; break; fi
+    fi
+    echo "zxing download attempt $i failed, retrying"
+    sleep 3
+  done
+  if [ "$ok" != "1" ]; then
+    echo "ERROR: could not download zxing core (needed for the QR scanner)" >&2
+    exit 1
+  fi
 fi
-ls -la "$ZX" 2>/dev/null || true
+if ! unzip -l "$ZX" 2>/dev/null | grep -q "qrcode/QRCodeReader.class"; then
+  echo "ERROR: zxing jar looks invalid (no QRCodeReader class)" >&2
+  head -c 200 "$ZX" >&2 || true
+  exit 1
+fi
+ls -la "$ZX"
 
 echo "== icons"
 if [ -f icon_launcher.b64 ] && [ -f icon_foreground.b64 ]; then
