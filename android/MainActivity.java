@@ -134,6 +134,7 @@ public class MainActivity extends Activity {
     private String pageTitle = "";
     private String pageHost = "";
     private String readerUrl = "";
+    private String searchEngine = "fazlaka";
 
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private long appStartMs = 0;
@@ -150,6 +151,7 @@ public class MainActivity extends Activity {
         appStartMs = SystemClock.uptimeMillis();
         prefs = getSharedPreferences("fazlaka", MODE_PRIVATE);
         dataSaver = prefs.getBoolean("data_saver", true);
+        searchEngine = prefs.getString("search_engine", "fazlaka");
         initDataCounter();
         setContentView(buildUi());
         setupWeb();
@@ -500,6 +502,20 @@ public class MainActivity extends Activity {
                     String msg = m == null ? null : m.message();
                     if (msg != null && msg.startsWith("FAZLAKA_RISK:")) {
                         handleRisk(msg.substring(13));
+                    } else if (msg != null && msg.startsWith("FAZLAKA_CMD:")) {
+                        String c = msg.substring(12);
+                        if (c.equals("voice")) startListening();
+                        else if (c.equals("assistant")) openAssistant();
+                        else if (c.equals("more")) showMoreMenu();
+                        else if (c.startsWith("search:")) {
+                            String q = c.substring(7);
+                            try {
+                                q = android.net.Uri.decode(q);
+                            } catch (Exception ignored) {
+                            }
+                            if (q.trim().length() > 0) searchFazlaka(q.trim());
+                        }
+                        return true;
                     }
                 } catch (Exception ignored) {
                 }
@@ -581,6 +597,7 @@ public class MainActivity extends Activity {
                 "احفظ الصفحه",
                 "الرئيسية",
                 "أرقام التطبيق",
+                "محرك البحث",
                 "أمر بالصوت",
                 "أمر بالكتابة"
         };
@@ -592,7 +609,8 @@ public class MainActivity extends Activity {
                         else if (which == 1) savePage();
                         else if (which == 2) loadHome();
                         else if (which == 3) showNumbers();
-                        else if (which == 4) startListening();
+                        else if (which == 4) chooseSearchEngine();
+                        else if (which == 5) startListening();
                         else askTypedCommand();
                     }
                 })
@@ -643,7 +661,8 @@ public class MainActivity extends Activity {
         } else if (q.contains(".") && !q.contains(" ")) {
             url = "https://" + q;
         } else {
-            url = "https://www.google.com/search?q=" + android.net.Uri.encode(q);
+            searchFazlaka(q);
+            return;
         }
         fullImagesForPage = false;
         web.loadUrl(url);
@@ -657,30 +676,50 @@ public class MainActivity extends Activity {
     private String homeHtml() {
         return "<!DOCTYPE html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>"
                 + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                + "<style>body{margin:0;background:#061228;color:#F2F5FB;font-family:system-ui,sans-serif;padding:22px}"
-                + "h1{color:#FFFFFF;font-size:27px;margin:0 0 6px}"
-                + "h1 span{color:#C8102E}"
-                + "p{color:#9DB2D6;line-height:1.7;font-size:14px}"
-                + ".g{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}"
-                + "a{display:block;background:#0E2A5C;color:#fff;text-decoration:none;padding:12px 16px;border-radius:14px;font-size:15px;border:1px solid #17356B}"
-                + "ul{padding-right:18px;color:#C8D6F0;font-size:13px;line-height:2}"
-                + "b{color:#FF5A6E}</style></head><body>"
-                + "<h1>فذلكة<span>.</span></h1>"
-                + "<p>أول متصفح مصرى بالذكاء الاصطناعى: بيوفّر نتك، بيحميك من النصب، وبيتكلم معاك بالمصرى.</p>"
-                + "<div class='g'>"
-                + "<a href='https://www.google.com'>جوجل</a>"
-                + "<a href='https://ar.wikipedia.org'>ويكيبيديا</a>"
-                + "<a href='https://www.youtube.com'>يوتيوب</a>"
-                + "<a href='https://www.facebook.com'>فيسبوك</a>"
-                + "<a href='https://news.google.com/?hl=ar'>الأخبار</a>"
+                + "<style>*{box-sizing:border-box}"
+                + "body{margin:0;background:#061228;color:#F2F5FB;font-family:system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;"
+                + "display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;padding:24px 18px 40px}"
+                + ".logo{font-size:46px;font-weight:700;letter-spacing:-1px;margin-bottom:2px}"
+                + ".logo span{color:#C8102E}"
+                + ".sub{color:#9DB2D6;font-size:13px;margin-bottom:26px;text-align:center}"
+                + ".search{display:flex;align-items:center;gap:6px;width:100%;max-width:520px;background:#0E2A5C;"
+                + "border:1px solid #1B3A6B;border-radius:26px;padding:5px 12px}"
+                + ".search input{flex:1;background:transparent;border:0;outline:0;color:#fff;font-size:16px;padding:11px 4px;min-width:0}"
+                + ".search input::placeholder{color:#8FA6CF}"
+                + ".ico{background:transparent;border:0;color:#C8D6F0;font-size:19px;padding:6px;line-height:1}"
+                + ".grid{display:grid;grid-template-columns:repeat(4,1fr);gap:20px 8px;width:100%;max-width:430px;margin-top:34px}"
+                + ".t{display:flex;flex-direction:column;align-items:center;gap:8px;text-decoration:none;color:#C8D6F0;font-size:12px}"
+                + ".dot{width:56px;height:56px;border-radius:50%;background:#0E2A5C;border:1px solid #1B3A6B;"
+                + "display:flex;align-items:center;justify-content:center;font-size:22px;color:#fff;font-weight:600}"
+                + ".hint{margin-top:32px;color:#6E82A8;font-size:12px;text-align:center;line-height:1.9}"
+                + "</style></head><body>"
+                + "<div class='logo'>فذلكة<span>.</span></div>"
+                + "<div class='sub'>أول متصفح مصرى بالذكاء الاصطناعى</div>"
+                + "<form class='search' onsubmit='go(event)'>"
+                + "<button class='ico' type='submit' aria-label='بحث'>&#128269;</button>"
+                + "<input id='q' placeholder='ابحث أو اكتب عنوان' autocomplete='off'>"
+                + "<button class='ico' type='button' onclick='mic()' aria-label='بحث بالصوت'>&#127908;</button>"
+                + "</form>"
+                + "<div class='grid'>"
+                + "<a class='t' href='#' onclick='assistant();return false'><span class='dot'>&#10024;</span>فذلكة</a>"
+                + "<a class='t' href='https://www.youtube.com'><span class='dot'>ي</span>يوتيوب</a>"
+                + "<a class='t' href='https://www.facebook.com'><span class='dot'>ف</span>فيسبوك</a>"
+                + "<a class='t' href='https://ar.wikipedia.org'><span class='dot'>و</span>ويكيبيديا</a>"
+                + "<a class='t' href='https://www.youm7.com'><span class='dot'>خ</span>الأخبار</a>"
+                + "<a class='t' href='https://web.whatsapp.com'><span class='dot'>و</span>واتساب</a>"
+                + "<a class='t' href='https://www.amazon.eg'><span class='dot'>أ</span>أمازون</a>"
+                + "<a class='t' href='#' onclick='more();return false'><span class='dot'>+</span>المزيد</a>"
                 + "</div>"
-                + "<p><b>جرّب:</b></p><ul>"
-                + "<li><b>\u2728 فذلكة</b> فوق: يلخّص الصفحه، يقراها لك، ويجاوب على أسئلتك عنها.</li>"
-                + "<li><b>قارئ</b>: الصفحه من غير قوائم وإعلانات بخط كبير.</li>"
-                + "<li><b>🎙</b> وقول: \"افتح جوجل\" أو \"ابحث عن أسعار اللحمة\".</li>"
-                + "<li><b>احفظ</b> الصفحه وتلاقيها فى <b>المحفوظة</b> من غير نت.</li>"
-                + "<li><b>صور كاملة</b> لو عايز تشوف الصور بحجمها الأصلى.</li>"
-                + "</ul></body></html>";
+                + "<div class='hint'>&#10024; اضغط فذلكة فوق لتلخيص الصفحه أو سماعها</div>"
+                + "<script>"
+                + "function go(e){e.preventDefault();var q=document.getElementById('q').value.trim();if(!q)return;"
+                + "if(/^https?:\\/\\//.test(q)){location.href=q;}"
+                + "else if(/^[\\w-]+(\\.[\\w-]+)+(\\/.*)?$/.test(q)){location.href='https://'+q;}"
+                + "else{console.log('FAZLAKA_CMD:search:'+encodeURIComponent(q));}}"
+                + "function mic(){console.log('FAZLAKA_CMD:voice');}"
+                + "function assistant(){console.log('FAZLAKA_CMD:assistant');}"
+                + "function more(){console.log('FAZLAKA_CMD:more');}"
+                + "</script></body></html>";
     }
 
     // ---------- guards: scam warning + autoplay ----------
@@ -752,6 +791,229 @@ public class MainActivity extends Activity {
             }
         }
         return 0;
+    }
+
+    // ---------- Fazlaka search ----------
+
+    private static final String DDG_URL = "https://html.duckduckgo.com/html/?q=";
+    private static final String BING_URL = "https://www.bing.com/search?setlang=ar&q=";
+
+    private String searchDirectUrl(String q) {
+        String enc = android.net.Uri.encode(q);
+        if ("bing".equals(searchEngine)) return "https://www.bing.com/search?setlang=ar&q=" + enc;
+        return "https://duckduckgo.com/?q=" + enc;
+    }
+
+    private void chooseSearchEngine() {
+        final String[] names = new String[]{"فذلكة (افتراضى)", "DuckDuckGo مباشر", "Bing مباشر"};
+        int current = "ddg".equals(searchEngine) ? 1 : ("bing".equals(searchEngine) ? 2 : 0);
+        new AlertDialog.Builder(this)
+                .setTitle("محرك البحث")
+                .setSingleChoiceItems(names, current, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        searchEngine = which == 1 ? "ddg" : (which == 2 ? "bing" : "fazlaka");
+                        prefs.edit().putString("search_engine", searchEngine).apply();
+                        d.dismiss();
+                        toast("اتغيّر محرك البحث");
+                    }
+                })
+                .setNegativeButton("إغلاق", null)
+                .show();
+    }
+
+    private void searchFazlaka(final String query) {
+        if (query == null || query.trim().length() == 0) return;
+        final String q = query.trim();
+        if (!"fazlaka".equals(searchEngine)) {
+            web.loadUrl(searchDirectUrl(q));
+            return;
+        }
+        toast("بندوّر على: " + q);
+        new Thread(new Runnable() {
+            public void run() {
+                final ArrayList<String[]> results = new ArrayList<String[]>();
+                final String source = fetchResults(q, results);
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (results.isEmpty()) {
+                            web.loadUrl(searchDirectUrl(q));
+                            toast("بحث فذلكة مش متاح دلوقتى، فتحنا محرك البحث");
+                            return;
+                        }
+                        web.loadDataWithBaseURL("https://fazlaka.search/", resultsHtml(q, results, source), "text/html", "utf-8", null);
+                        urlBar.setText("");
+                        status.setText("نتائج فذلكة · " + results.size() + " نتيجة");
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private String fetchResults(String q, ArrayList<String[]> out) {
+        String enc = android.net.Uri.encode(q);
+        String html = httpGetText(DDG_URL + enc, 900000, 8000);
+        if (html != null && parseDdg(html, out)) return "DuckDuckGo";
+        out.clear();
+        html = httpGetText(BING_URL + enc, 1200000, 8000);
+        if (html != null && parseBing(html, out)) return "Bing";
+        out.clear();
+        return "";
+    }
+
+    private String httpGetText(String urlStr, int maxBytes, int timeoutMs) {
+        HttpURLConnection c = null;
+        try {
+            URL u = new URL(urlStr);
+            c = (HttpURLConnection) u.openConnection();
+            c.setInstanceFollowRedirects(true);
+            c.setConnectTimeout(timeoutMs);
+            c.setReadTimeout(timeoutMs);
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36");
+            c.setRequestProperty("Accept-Language", "ar,en;q=0.8");
+            int code = c.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > maxBytes) {
+                    in.close();
+                    return null;
+                }
+                out.write(buf, 0, n);
+            }
+            in.close();
+            return new String(out.toByteArray(), "UTF-8");
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private boolean parseDdg(String html, ArrayList<String[]> out) {
+        if (html.indexOf("anomaly") >= 0 && html.indexOf("result__a") < 0) return false;
+        try {
+            java.util.regex.Pattern pt = java.util.regex.Pattern.compile(
+                    "<a[^>]*class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", java.util.regex.Pattern.DOTALL);
+            java.util.regex.Pattern ps = java.util.regex.Pattern.compile(
+                    "<a[^>]*class=\"result__snippet\"[^>]*>(.*?)</a>", java.util.regex.Pattern.DOTALL);
+            java.util.regex.Matcher mt = pt.matcher(html);
+            java.util.regex.Matcher ms = ps.matcher(html);
+            ArrayList<String> snippets = new ArrayList<String>();
+            while (ms.find() && snippets.size() < 30) snippets.add(clean(ms.group(1)));
+            int i = 0;
+            while (mt.find() && out.size() < 12) {
+                String href = mt.group(1);
+                int k = href.indexOf("uddg=");
+                if (k >= 0) {
+                    String enc = href.substring(k + 5);
+                    int amp = enc.indexOf('&');
+                    if (amp > 0) enc = enc.substring(0, amp);
+                    try {
+                        href = android.net.Uri.decode(enc);
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (href.startsWith("//")) href = "https:" + href;
+                if (!href.startsWith("http")) {
+                    i++;
+                    continue;
+                }
+                String title = clean(mt.group(2));
+                String snip = i < snippets.size() ? snippets.get(i) : "";
+                if (title.length() > 0) out.add(new String[]{title, href, snip});
+                i++;
+            }
+            return !out.isEmpty();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private boolean parseBing(String html, ArrayList<String[]> out) {
+        try {
+            java.util.regex.Pattern pb = java.util.regex.Pattern.compile("<li class=\"b_algo\".*?</li>", java.util.regex.Pattern.DOTALL);
+            java.util.regex.Pattern pt = java.util.regex.Pattern.compile(
+                    "<a[^>]*href=\"([^\"]+)\"[^>]*>\\s*<h2[^>]*>(.*?)</h2>", java.util.regex.Pattern.DOTALL);
+            java.util.regex.Pattern ps = java.util.regex.Pattern.compile("<p[^>]*>(.*?)</p>", java.util.regex.Pattern.DOTALL);
+            java.util.regex.Matcher mb = pb.matcher(html);
+            while (mb.find() && out.size() < 12) {
+                String block = mb.group();
+                java.util.regex.Matcher mt = pt.matcher(block);
+                if (!mt.find()) continue;
+                String href = mt.group(1);
+                if (href.startsWith("/")) href = "https://www.bing.com" + href;
+                if (!href.startsWith("http")) continue;
+                String title = clean(mt.group(2));
+                String snip = "";
+                java.util.regex.Matcher ms = ps.matcher(block);
+                if (ms.find()) snip = clean(ms.group(1));
+                if (title.length() > 0) out.add(new String[]{title, href, snip});
+            }
+            return !out.isEmpty();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private String clean(String s) {
+        if (s == null) return "";
+        String t = s.replaceAll("<[^>]*>", " ");
+        t = t.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ")
+                .replace("&#x27;", "'").replace("&hellip;", "...");
+        return t.replaceAll("\\s+", " ").trim();
+    }
+
+    private String hostOf(String url) {
+        try {
+            String h = android.net.Uri.parse(url).getHost();
+            if (h == null) return "";
+            if (h.startsWith("www.")) h = h.substring(4);
+            return h;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String resultsHtml(String q, ArrayList<String[]> results, String source) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("<!DOCTYPE html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>")
+                .append("<meta name='viewport' content='width=device-width,initial-scale=1'>")
+                .append("<style>body{margin:0;background:#061228;color:#F2F5FB;font-family:system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;padding:14px 14px 40px}")
+                .append(".q{display:flex;align-items:center;gap:8px;background:#0E2A5C;border:1px solid #1B3A6B;border-radius:24px;padding:6px 14px;margin-bottom:6px}")
+                .append(".q input{flex:1;background:transparent;border:0;outline:0;color:#fff;font-size:15px;padding:8px 2px;min-width:0}")
+                .append(".brand{color:#C8102E;font-weight:700;font-size:14px}")
+                .append(".meta{color:#6E82A8;font-size:12px;margin:10px 4px 14px}")
+                .append(".r{display:block;text-decoration:none;background:#0A1633;border:1px solid #12224A;border-radius:14px;padding:12px 14px;margin-bottom:10px}")
+                .append(".t{color:#EAF1FF;font-size:15px;font-weight:600;line-height:1.6;margin-bottom:4px}")
+                .append(".u{color:#7FB2FF;font-size:12px;margin-bottom:6px}")
+                .append(".s{color:#9DB2D6;font-size:13px;line-height:1.8}")
+                .append(".foot{color:#5C6E90;font-size:11px;text-align:center;margin-top:18px;line-height:1.8}")
+                .append("</style></head><body>")
+                .append("<form class='q' onsubmit='s(event)'><span class='brand'>فذلكة</span>")
+                .append("<input id='q' value='").append(escapeHtml(q)).append("' autocomplete='off'>")
+                .append("</form>")
+                .append("<div class='meta'>").append(results.size()).append(" نتيجة · من ").append(source).append("</div>");
+        for (int i = 0; i < results.size(); i++) {
+            String[] r = results.get(i);
+            sb.append("<a class='r' href='").append(escapeHtml(r[1])).append("'>")
+                    .append("<div class='t'>").append(escapeHtml(r[0])).append("</div>")
+                    .append("<div class='u'>").append(escapeHtml(hostOf(r[1]))).append("</div>");
+            if (r[2] != null && r[2].length() > 0) {
+                sb.append("<div class='s'>").append(escapeHtml(r[2])).append("</div>");
+            }
+            sb.append("</a>");
+        }
+        sb.append("<div class='foot'>بحث فذلكة · النتائج من ").append(source).append("</div>")
+                .append("<script>function s(e){e.preventDefault();var v=document.getElementById('q').value.trim();")
+                .append("if(v)console.log('FAZLAKA_CMD:search:'+encodeURIComponent(v));}</script>")
+                .append("</body></html>");
+        return sb.toString();
     }
 
     // ---------- summary ----------
@@ -1280,7 +1542,7 @@ public class MainActivity extends Activity {
             if (idx < 0) idx = n.indexOf("دور");
             String q = n.substring(idx).replaceFirst("^(ابحث|دور)(\\s+عن)?(\\s+لى|\\s+لي)?", "").trim();
             if (q.length() == 0) q = n;
-            goTo("https://www.google.com/search?q=" + android.net.Uri.encode(q));
+            searchFazlaka(q);
             return;
         }
         if (n.startsWith("افتح") || n.startsWith("روح") || n.startsWith("خش") || n.startsWith("ادخل")) {
@@ -1288,7 +1550,7 @@ public class MainActivity extends Activity {
             goTo(siteUrl(target));
             return;
         }
-        goTo("https://www.google.com/search?q=" + android.net.Uri.encode(cmd));
+        searchFazlaka(cmd);
     }
 
     private String siteUrl(String name) {
@@ -1303,10 +1565,10 @@ public class MainActivity extends Activity {
         if (name.contains("تويتر") || name.contains("twitter")) return "https://x.com";
         if (name.contains("امازون") || name.contains("amazon")) return "https://www.amazon.eg";
         if (name.contains("جيميل") || name.contains("gmail")) return "https://mail.google.com";
-        if (name.contains("اخبار")) return "https://news.google.com/?hl=ar";
+        if (name.contains("اخبار")) return "https://www.youm7.com";
         String latin = name.replaceAll("[^a-zA-Z0-9]", "");
         if (latin.length() >= 3) return "https://" + latin + ".com";
-        return "https://www.google.com/search?q=" + android.net.Uri.encode(name);
+        return "https://duckduckgo.com/?q=" + android.net.Uri.encode(name);
     }
 
     @Override
@@ -1508,4 +1770,4 @@ class Summarizer {
         }
         return out.toString().trim();
     }
-}
+            }
