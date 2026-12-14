@@ -2,6 +2,7 @@ package eg.pixelnile.fazlaka;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -10,7 +11,11 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
+import android.net.TrafficStats;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Process;
+import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -18,6 +23,7 @@ import android.speech.tts.TextToSpeech;
 import android.text.InputType;
 import android.util.Base64;
 import android.view.Gravity;
+import android.view.WindowInsets;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -130,6 +136,8 @@ public class MainActivity extends Activity {
     private String readerUrl = "";
 
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private long appStartMs = 0;
+    private double firstPaintSec = -1;
     private int autoSaveTick = 0;
 
     private TextToSpeech tts;
@@ -139,8 +147,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        appStartMs = SystemClock.uptimeMillis();
         prefs = getSharedPreferences("fazlaka", MODE_PRIVATE);
         dataSaver = prefs.getBoolean("data_saver", true);
+        initDataCounter();
         setContentView(buildUi());
         setupWeb();
         setupTts();
@@ -193,15 +203,8 @@ public class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(8), dp(8), dp(8), dp(6));
+        header.setPadding(dp(8), dp(6), dp(8), dp(4));
         header.setBackgroundColor(Color.parseColor(GREEN));
-
-        TextView logo = new TextView(this);
-        logo.setText("فذلكة");
-        logo.setTextColor(Color.WHITE);
-        logo.setTypeface(Typeface.DEFAULT_BOLD);
-        logo.setTextSize(17);
-        header.addView(logo, wrap());
 
         urlBar = new EditText(this);
         urlBar.setSingleLine(true);
@@ -210,7 +213,7 @@ public class MainActivity extends Activity {
         urlBar.setTextColor(Color.WHITE);
         urlBar.setTextSize(14);
         urlBar.setBackgroundColor(Color.parseColor(FIELD));
-        urlBar.setPadding(dp(10), dp(6), dp(10), dp(6));
+        urlBar.setPadding(dp(10), dp(8), dp(10), dp(8));
         urlBar.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         urlBar.setImeOptions(EditorInfo.IME_ACTION_GO);
         urlBar.setOnEditorActionListener(new TextView.OnEditorActionListener() {
@@ -223,7 +226,7 @@ public class MainActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        ulp.setMargins(dp(6), 0, dp(6), 0);
+        ulp.setMargins(0, 0, dp(6), 0);
         header.addView(urlBar, ulp);
 
         Button assistant = chip("\u2728 فذلكة");
@@ -241,7 +244,8 @@ public class MainActivity extends Activity {
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(dp(8), dp(4), dp(8), dp(4));
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(6), dp(4), dp(6), dp(4));
         bar.setBackgroundColor(Color.parseColor("#08152F"));
 
         saverBtn = chip("توفير النت");
@@ -250,40 +254,26 @@ public class MainActivity extends Activity {
         });
         bar.addView(saverBtn, wrap());
 
-        Button imgs = chip("صور كاملة");
-        imgs.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { loadFullImages(); }
-        });
-        bar.addView(imgs, wrap());
-
-        Button reader = chip("قارئ");
-        reader.setOnClickListener(new View.OnClickListener() {
+        Button readerChip = chip("قارئ");
+        readerChip.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { readerMode(); }
         });
-        bar.addView(reader, wrap());
+        bar.addView(readerChip, wrap());
 
-        Button save = chip("احفظ");
-        save.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { savePage(); }
-        });
-        bar.addView(save, wrap());
-
-        Button saved = chip("المحفوظة");
-        saved.setOnClickListener(new View.OnClickListener() {
+        Button savedChip = chip("المحفوظة");
+        savedChip.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { showSaved(); }
         });
-        bar.addView(saved, wrap());
+        bar.addView(savedChip, wrap());
 
-        Button home = chip("الرئيسية");
-        home.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { loadHome(); }
+        Button moreChip = chip("\u22ee");
+        moreChip.setTextSize(18);
+        moreChip.setContentDescription("المزيد");
+        moreChip.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showMoreMenu(); }
         });
-        bar.addView(home, wrap());
-
-        HorizontalScrollView hs = new HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        hs.addView(bar);
-        root.addView(hs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bar.addView(moreChip, wrap());
+        root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         status = new TextView(this);
         status.setTextColor(Color.parseColor(MUTED));
@@ -298,6 +288,32 @@ public class MainActivity extends Activity {
 
         web = new WebView(this);
         holder.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int top;
+                int bottom;
+                int left;
+                int right;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets bars = insets.getInsets(
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                    top = bars.top;
+                    left = bars.left;
+                    right = bars.right;
+                    bottom = Math.max(bars.bottom, ime.bottom);
+                } else {
+                    top = insets.getSystemWindowInsetTop();
+                    left = insets.getSystemWindowInsetLeft();
+                    right = insets.getSystemWindowInsetRight();
+                    bottom = insets.getSystemWindowInsetBottom();
+                }
+                v.setPadding(left, top, right, bottom);
+                return insets;
+            }
+        });
+        root.requestApplyInsets();
         return root;
     }
 
@@ -306,9 +322,10 @@ public class MainActivity extends Activity {
         b.setText(text);
         b.setTextSize(12);
         b.setAllCaps(false);
+        b.setSingleLine(true);
         b.setTextColor(Color.WHITE);
         b.setBackgroundColor(Color.parseColor(FIELD));
-        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setPadding(dp(8), 0, dp(8), 0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
         lp.setMargins(0, 0, dp(6), 0);
         b.setLayoutParams(lp);
@@ -468,6 +485,9 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView v, String url) {
+                if (firstPaintSec < 0 && appStartMs > 0) {
+                    firstPaintSec = (SystemClock.uptimeMillis() - appStartMs) / 1000.0;
+                }
                 updateStatus();
                 injectGuards();
                 autoSaveLater();
@@ -489,18 +509,108 @@ public class MainActivity extends Activity {
     }
 
     private void updateStatus() {
-        int c = compressed.get();
-        int a = adsBlocked.get();
-        int kb = bytesIn.get() / 1024;
         StringBuilder sb = new StringBuilder();
         if (dataSaver) {
-            sb.append("توفير النت: ضغطنا ").append(c).append(" صورة (").append(kb).append(" كيلو)");
+            sb.append("ضغطنا ").append(compressed.get()).append(" صورة");
         } else {
-            sb.append("توفير النت مقفول");
+            sb.append("الصور كاملة");
         }
-        if (a > 0) sb.append(" · منعنا ").append(a).append(" إعلان");
-        if (mobileData) sb.append(" · بيانات الموبايل");
+        if (adsBlocked.get() > 0) sb.append(" · منعنا ").append(adsBlocked.get()).append(" إعلان");
+        if (firstPaintSec >= 0) sb.append(" · بدء ").append(String.format(Locale.US, "%.1f", firstPaintSec)).append("ث");
+        int mem = memPssMb();
+        if (mem > 0) sb.append(" · ذاكرة ").append(mem).append("م");
+        long used = dataTodayBytes();
+        if (used >= 0) sb.append(" · النهاردة ").append(fmtBytes(used));
         status.setText(sb.toString());
+    }
+
+    private void initDataCounter() {
+        try {
+            long now = TrafficStats.getUidRxBytes(Process.myUid());
+            if (now < 0) return;
+            String today = todayKey();
+            String saved = prefs.getString("data_day", "");
+            long base = prefs.getLong("data_base", -1);
+            if (!today.equals(saved) || base < 0 || now < base) {
+                prefs.edit().putString("data_day", today).putLong("data_base", now).apply();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private String todayKey() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        return c.get(java.util.Calendar.YEAR) + "-" + (c.get(java.util.Calendar.MONTH) + 1) + "-" + c.get(java.util.Calendar.DAY_OF_MONTH);
+    }
+
+    private long dataTodayBytes() {
+        try {
+            long now = TrafficStats.getUidRxBytes(Process.myUid());
+            if (now < 0) return -1;
+            long base = prefs.getLong("data_base", -1);
+            if (base < 0 || now < base) {
+                initDataCounter();
+                base = prefs.getLong("data_base", now);
+            }
+            return Math.max(0, now - base);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    private int memPssMb() {
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            android.os.Debug.MemoryInfo[] mi = am.getProcessMemoryInfo(new int[]{Process.myPid()});
+            if (mi == null || mi.length == 0) return -1;
+            return mi[0].getTotalPss() / 1024;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    private String fmtBytes(long b) {
+        if (b < 1024) return b + " بايت";
+        if (b < 1024 * 1024) return (b / 1024) + " كيلو";
+        return String.format(Locale.US, "%.1f", b / (1024.0 * 1024.0)) + " ميجا";
+    }
+
+    private void showMoreMenu() {
+        String[] items = new String[]{
+                "صور كاملة للصفحه",
+                "احفظ الصفحه",
+                "الرئيسية",
+                "أرقام التطبيق",
+                "أمر بالصوت",
+                "أمر بالكتابة"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("المزيد")
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        if (which == 0) loadFullImages();
+                        else if (which == 1) savePage();
+                        else if (which == 2) loadHome();
+                        else if (which == 3) showNumbers();
+                        else if (which == 4) startListening();
+                        else askTypedCommand();
+                    }
+                })
+                .setNegativeButton("إغلاق", null)
+                .show();
+    }
+
+    private void showNumbers() {
+        long used = dataTodayBytes();
+        int mem = memPssMb();
+        StringBuilder sb = new StringBuilder();
+        sb.append("بدء التطبيق: ").append(firstPaintSec >= 0 ? String.format(Locale.US, "%.2f", firstPaintSec) + " ث" : "—").append("\n");
+        sb.append("الذاكرة المستخدمة: ").append(mem > 0 ? mem + " ميجا" : "—").append("\n");
+        sb.append("نت النهاردة: ").append(used >= 0 ? fmtBytes(used) : "—").append("\n");
+        sb.append("صور مضغوطة فى الصفحه دى: ").append(compressed.get()).append("\n");
+        sb.append("حجمها بعد الضغط: ").append(fmtBytes(bytesIn.get())).append("\n");
+        sb.append("إعلانات متوقفة فى الصفحه دى: ").append(adsBlocked.get());
+        showTextDialog("أرقام فذلكة", sb.toString(), false);
     }
 
     private void toggleSaver() {
