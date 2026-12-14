@@ -559,7 +559,26 @@ public class MainActivity extends Activity {
             return;
         }
         tts.setSpeechRate(0.95f);
+        if (arabicRatio(text) < 0.2) {
+            tts.setLanguage(Locale.US);
+        } else {
+            tts.setLanguage(new Locale("ar", "EG"));
+        }
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "fazlaka");
+    }
+
+    private double arabicRatio(String s) {
+        if (s == null || s.length() == 0) return 0;
+        int ar = 0;
+        int letters = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isLetter(c)) {
+                letters++;
+                if (c >= 0x0600 && c <= 0x06FF) ar++;
+            }
+        }
+        return letters == 0 ? 0 : (double) ar / letters;
     }
 
     private void startListening() {
@@ -727,7 +746,12 @@ class Summarizer {
             "كما", "ولا", "وما", "وهو", "وهي", "فيه", "فيها", "به", "بها", "له", "لها", "اي",
             "اذا", "لم", "لن", "هل", "يا", "و", "ف", "ب", "ل", "وقد", "حيث",
             "ايضا", "كذلك", "منذ", "خلال", "دون", "غير", "سوف", "تم", "تمت", "هناك", "هنا",
-            "وكان", "وكانت", "عليها", "عليه", "منها", "منه", "حول", "ضد", "بينما"));
+            "وكان", "وكانت", "عليها", "عليه", "منها", "منه", "حول", "ضد", "بينما",
+            "the", "and", "for", "that", "with", "this", "from", "have", "has", "had", "was", "were",
+            "are", "but", "not", "you", "they", "their", "which", "will", "would", "can", "could",
+            "there", "been", "than", "then", "them", "these", "those", "into", "over", "also", "such",
+            "more", "most", "other", "about", "after", "before", "when", "what", "who", "how", "its",
+            "it", "is", "of", "in", "on", "to", "at", "as", "by", "or", "an", "a", "be"));
 
     static String norm(String s) {
         if (s == null) return "";
