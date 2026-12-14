@@ -69,6 +69,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class MainActivity extends Activity {
 
     private static final int REQ_MIC = 101;
+    private static final int REQ_CAM = 102;
+    private static final int REQ_QR = 201;
     private static final String GREEN = "#0A1B3D";
     private static final String DARK = "#061228";
     private static final String FIELD = "#0E2A5C";
@@ -452,6 +454,52 @@ public class MainActivity extends Activity {
                     public void onClick(android.content.DialogInterface d, int w) {
                         prefs.edit().putString("history", "").apply();
                         toast("اتمسح السجل");
+                    }
+                })
+                .setNegativeButton("إغلاق", null)
+                .show();
+    }
+
+    private void startQrScan() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAM);
+            return;
+        }
+        try {
+            startActivityForResult(new Intent(this, QrActivity.class), REQ_QR);
+        } catch (Throwable t) {
+            toast("مقدرتش أفتح الكاميرا");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_QR || res != RESULT_OK || data == null) return;
+        String text = data.getStringExtra("text");
+        if (text == null || text.trim().length() == 0) return;
+        final String t = text.trim();
+        String lower = t.toLowerCase(Locale.US);
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            addTab(t);
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("الكود فيه")
+                .setMessage(t)
+                .setPositiveButton("بحث عنه", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        searchFazlaka(t);
+                    }
+                })
+                .setNeutralButton("نسخ", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        try {
+                            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("فذلكة", t));
+                            toast("اتنسخ");
+                        } catch (Throwable ignored) {
+                        }
                     }
                 })
                 .setNegativeButton("إغلاق", null)
@@ -1109,7 +1157,8 @@ public class MainActivity extends Activity {
                 "أرقام التطبيق",
                 "محرك البحث",
                 "أمر بالصوت",
-                "أمر بالكتابة"
+                "أمر بالكتابة",
+                "امسح كود QR"
         };
         new AlertDialog.Builder(this)
                 .setTitle("المزيد")
@@ -1131,6 +1180,7 @@ public class MainActivity extends Activity {
                         else if (which == 13) showNumbers();
                         else if (which == 14) chooseSearchEngine();
                         else if (which == 15) startListening();
+                        else if (which == 16) startQrScan();
                         else askTypedCommand();
                     }
                 })
@@ -2294,6 +2344,14 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        if (code == REQ_CAM) {
+            if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
+                startQrScan();
+            } else {
+                toast("من غير إذن الكاميرا مش هقدر أمسح الكود");
+            }
+            return;
+        }
         if (code == REQ_MIC) {
             if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
                 startListening();
@@ -2494,3 +2552,149 @@ class Summarizer {
         return out.toString().trim();
     }
 }
+
+class QrActivity extends Activity implements android.view.SurfaceHolder.Callback {
+
+    private android.hardware.Camera camera;
+    private android.view.SurfaceView surface;
+    private final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private volatile boolean busy = false;
+    private volatile boolean done = false;
+    private final com.google.zxing.MultiFormatReader reader = new com.google.zxing.MultiFormatReader();
+
+    private int dpx(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onCreate(android.os.Bundle b) {
+        super.onCreate(b);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#061228"));
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
+        surface = new android.view.SurfaceView(this);
+        root.addView(surface, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        TextView hint = new TextView(this);
+        hint.setText("وجّه الكاميرا ناحية الكود، وهيتفتح لوحده");
+        hint.setTextColor(Color.WHITE);
+        hint.setTextSize(15);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(dpx(16), dpx(18), dpx(16), dpx(22));
+        root.addView(hint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        setContentView(root);
+        surface.getHolder().addCallback(this);
+
+        java.util.Map<com.google.zxing.DecodeHintType, Object> hints = new java.util.HashMap<com.google.zxing.DecodeHintType, Object>();
+        hints.put(com.google.zxing.DecodeHintType.POSSIBLE_FORMATS,
+                java.util.Collections.singletonList(com.google.zxing.BarcodeFormat.QR_CODE));
+        hints.put(com.google.zxing.DecodeHintType.TRY_HARDER, Boolean.TRUE);
+        reader.setHints(hints);
+    }
+
+    public void surfaceCreated(android.view.SurfaceHolder holder) {
+        openCamera(holder);
+    }
+
+    public void surfaceChanged(android.view.SurfaceHolder holder, int format, int w, int h) {
+    }
+
+    public void surfaceDestroyed(android.view.SurfaceHolder holder) {
+        closeCamera();
+    }
+
+    private void openCamera(android.view.SurfaceHolder holder) {
+        try {
+            camera = android.hardware.Camera.open();
+            android.hardware.Camera.Parameters p = camera.getParameters();
+            p.setPreviewFormat(android.graphics.ImageFormat.NV21);
+            java.util.List<android.hardware.Camera.Size> sizes = p.getSupportedPreviewSizes();
+            android.hardware.Camera.Size best = null;
+            for (int i = 0; i < sizes.size(); i++) {
+                android.hardware.Camera.Size sz = sizes.get(i);
+                if (sz.width <= 1280 && sz.height <= 1280) {
+                    if (best == null || sz.width * sz.height > best.width * best.height) best = sz;
+                }
+            }
+            if (best != null) p.setPreviewSize(best.width, best.height);
+            p.setFocusMode(android.hardware.Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+            camera.setParameters(p);
+            camera.setPreviewDisplay(holder);
+            camera.setPreviewCallback(new android.hardware.Camera.PreviewCallback() {
+                public void onPreviewFrame(final byte[] data, final android.hardware.Camera cam) {
+                    if (busy || done || data == null) return;
+                    busy = true;
+                    final android.hardware.Camera.Size sz = cam.getParameters().getPreviewSize();
+                    pool.execute(new Runnable() {
+                        public void run() {
+                            try {
+                                com.google.zxing.PlanarYUVLuminanceSource src = new com.google.zxing.PlanarYUVLuminanceSource(
+                                        data, sz.width, sz.height, 0, 0, sz.width, sz.height, false);
+                                com.google.zxing.BinaryBitmap bmp = new com.google.zxing.BinaryBitmap(
+                                        new com.google.zxing.common.HybridBinarizer(src));
+                                com.google.zxing.Result r = reader.decodeWithState(bmp);
+                                if (r != null && r.getText() != null && r.getText().length() > 0) {
+                                    done = true;
+                                    finishWith(r.getText());
+                                }
+                            } catch (Throwable ignored) {
+                            } finally {
+                                busy = false;
+                            }
+                        }
+                    });
+                }
+            });
+            camera.startPreview();
+        } catch (Throwable t) {
+            Toast.makeText(this, "مقدرتش أفتح الكاميرا", Toast.LENGTH_LONG).show();
+            finish();
+        }
+    }
+
+    private void finishWith(final String text) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                try {
+                    closeCamera();
+                    Intent out = new Intent();
+                    out.putExtra("text", text);
+                    setResult(RESULT_OK, out);
+                } catch (Throwable ignored) {
+                }
+                finish();
+            }
+        });
+    }
+
+    private void closeCamera() {
+        try {
+            if (camera != null) {
+                camera.setPreviewCallback(null);
+                camera.stopPreview();
+                camera.release();
+                camera = null;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        closeCamera();
+    }
+
+    @Override
+    protected void onDestroy() {
+        closeCamera();
+        try {
+            pool.shutdownNow();
+        } catch (Throwable ignored) {
+        }
+        super.onDestroy();
+    }
+    }
