@@ -24,6 +24,15 @@ OUT=build
 rm -rf "$OUT"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
+echo "== deps"
+LIBS="$OUT/libs"
+mkdir -p "$LIBS"
+ZX="$LIBS/core-3.5.3.jar"
+if [ ! -f "$ZX" ]; then
+  curl -sSL --max-time 120 -o "$ZX" "https://repo1.maven.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar" || echo "warning: zxing download failed"
+fi
+ls -la "$ZX" 2>/dev/null || true
+
 echo "== icons"
 if [ -f icon_launcher.b64 ] && [ -f icon_foreground.b64 ]; then
   mkdir -p res/mipmap-nodpi res/drawable-nodpi
@@ -46,14 +55,14 @@ echo "== aapt2 compile/link"
 
 echo "== javac"
 javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
-  -bootclasspath "$ANDROID_JAR" \
+  -bootclasspath "$ANDROID_JAR" -classpath "$ZX" \
   -d "$OUT/classes" \
   $(find "$OUT/gen" -name '*.java') \
   MainActivity.java
 
 echo "== d8"
 find "$OUT/classes" -name '*.class' > "$OUT/classes.txt"
-"$BT/d8" --lib "$ANDROID_JAR" --min-api 24 --output "$OUT/dex" $(cat "$OUT/classes.txt")
+"$BT/d8" --lib "$ANDROID_JAR" --min-api 24 --output "$OUT/dex" $(cat "$OUT/classes.txt") "$ZX"
 
 echo "== package"
 python3 - "$OUT" <<'PY'
